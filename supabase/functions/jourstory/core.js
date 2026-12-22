@@ -51,7 +51,7 @@ async function postRows(db,me,where='',args=[],offset=0){
  return rows(db,`SELECT p.id,p.author,p.body,p.alt,p.created,CASE WHEN p.image_key IS NULL THEN 0 ELSE 1 END AS has_image,
    u.id AS user_id,u.handle,u.display_name,u.color,(u.avatar_key IS NOT NULL) AS has_avatar,
    (SELECT count(*) FROM likes l WHERE l.post=p.id AND comment_visible(?,l.actor,p.author)) AS likes,
-   (SELECT count(*) FROM comments c WHERE c.post=p.id AND c.hidden=0 AND comment_visible(?,c.author,p.author)) AS comments,
+   (SELECT count(*) FROM comments c WHERE c.post=p.id AND c.hidden=0 AND comment_thread_visible(?,c.id,p.author)) AS comments,
    EXISTS(SELECT 1 FROM likes l WHERE l.post=p.id AND l.actor=?) AS liked,
    EXISTS(SELECT 1 FROM bookmarks b WHERE b.post=p.id AND b.actor=?) AS saved
    FROM posts p JOIN profiles u ON u.id=p.author WHERE p.hidden=0 AND ${allowed()} ${where}
@@ -62,8 +62,8 @@ async function postRows(db,me,where='',args=[],offset=0){
 async function commentReactionRows(db,viewer,postId,owner,commentId=null){
  return rows(db,`SELECT r.comment,r.emoji,count(*) AS count,bool_or(r.actor=?) AS selected
  FROM comment_reactions r JOIN comments c ON c.id=r.comment
- WHERE c.post=? AND c.hidden=0 AND comment_visible(?,c.author,?)
- AND comment_visible(?,r.actor,?) AND comment_visible(r.actor,c.author,?)
+ WHERE c.post=? AND c.hidden=0 AND comment_thread_visible(?,c.id,?)
+ AND comment_visible(?,r.actor,?) AND comment_thread_visible(r.actor,c.id,?)
  ${commentId?'AND c.id=?':''} GROUP BY r.comment,r.emoji`,viewer,postId,viewer,owner,viewer,owner,owner,...(commentId?[commentId]:[]));
 }
 const reactionList=rows=>rows.map(({emoji,count,selected})=>({emoji,count:Number(count),selected:!!selected}));
@@ -79,11 +79,11 @@ async function dmPeer(db,id,peer){
  WHERE p.id=? AND p.dm_enabled AND p.age_confirmed=1 AND p.accepted_version=?
  AND approved_viewer(?,p.id) AND approved_viewer(p.id,?)`,peer,TERMS_VERSION,id,id);
 }
-async function notice(db,target,actor,kind,post=null){
+async function notice(db,target,actor,kind,post=null,comment=null){
  if(actor===target)return;
  // At most one notice per matching interaction, so re-liking cannot flood a notification list.
- const prior=await first(db,'SELECT id FROM notices WHERE target=? AND actor=? AND kind=? AND post IS NOT DISTINCT FROM ?',target,actor,kind,post);
- if(!prior)await run(db,'INSERT INTO notices(id,target,actor,kind,post,created) VALUES(?,?,?,?,?,?)',uid(),target,actor,kind,post,now());
+ const prior=await first(db,'SELECT id FROM notices WHERE target=? AND actor=? AND kind=? AND post IS NOT DISTINCT FROM ? AND comment_id IS NOT DISTINCT FROM ?',target,actor,kind,post,comment);
+ if(!prior)await run(db,'INSERT INTO notices(id,target,actor,kind,post,created,comment_id) VALUES(?,?,?,?,?,?,?)',uid(),target,actor,kind,post,now(),comment);
 }
 function imageBytes(data){
  if(typeof data!=='string')throw new Error('Photo must be an image.');
@@ -278,7 +278,7 @@ export async function handler(request,env,identity=null){
   const profile={...publicProfile(me),accepted_version:me.accepted_version,accepted_at:me.accepted_at,age_confirmed:!!me.age_confirmed,privacy_paused_at:me.privacy_paused_at||null,avatar:me.avatar_key?'/media/export/avatar/'+id:null,dm_enabled:!!me.dm_enabled};
   const posts=await rows(db,'SELECT id,body,alt,created,hidden,(image_key IS NOT NULL) AS has_image FROM posts WHERE author=?',id);
   const stories=await rows(db,'SELECT id,body,alt,created,expires,hidden,(image_key IS NOT NULL) AS has_image FROM stories WHERE author=? AND expires>?',id,now());
-  return json({exported:new Date().toISOString(),account:{email:identity.email,auth_id:identity.id,emailVerified:identity.emailConfirmed},profile,posts:posts.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/post/'+p.id:null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,body,created,hidden FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),commentReactions:await rows(db,'SELECT comment,emoji,created FROM comment_reactions WHERE actor=?',id),directMessages:await rows(db,'SELECT id,author,recipient,body,created,expires,seen FROM direct_messages WHERE (author=? OR recipient=?) AND expires>? AND (hidden=0 OR author=?)',id,id,now(),id),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),followers:await rows(db,'SELECT actor,created FROM following WHERE target=?',id),followRequests:await rows(db,'SELECT actor,target,created FROM follow_requests WHERE actor=? OR target=?',id,id),connectionCode:await first(db,'SELECT created,expires FROM connection_codes WHERE target=? AND expires>?',id,now()),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,kind,name,email,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account and are restricted to your own media. Expired and hidden media are not available through these links; use the privacy contact if you need other retained information.'});
+  return json({exported:new Date().toISOString(),account:{email:identity.email,auth_id:identity.id,emailVerified:identity.emailConfirmed},profile,posts:posts.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/post/'+p.id:null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,parent_id,reply_depth,body,created,hidden FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),commentReactions:await rows(db,'SELECT comment,emoji,created FROM comment_reactions WHERE actor=?',id),directMessages:await rows(db,'SELECT id,author,recipient,body,created,expires,seen FROM direct_messages WHERE (author=? OR recipient=?) AND expires>? AND (hidden=0 OR author=?)',id,id,now(),id),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),followers:await rows(db,'SELECT actor,created FROM following WHERE target=?',id),followRequests:await rows(db,'SELECT actor,target,created FROM follow_requests WHERE actor=? OR target=?',id,id),connectionCode:await first(db,'SELECT created,expires FROM connection_codes WHERE target=? AND expires>?',id,now()),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,kind,name,email,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account and are restricted to your own media. Expired and hidden media are not available through these links; use the privacy contact if you need other retained information.'});
  }
  if(path.startsWith('/media/export/')&&method==='GET'){const m=path.match(/^\/media\/export\/(avatar|post|story)\/([a-f0-9-]{36})$/);if(!m||!env.BUCKET)return err('Not found.',404);let key;if(m[1]==='avatar'&&m[2]===id)key=me.avatar_key;else if(m[1]==='post')key=(await first(db,'SELECT image_key FROM posts WHERE id=? AND author=? AND hidden=0',m[2],id))?.image_key;else if(m[1]==='story')key=(await first(db,'SELECT image_key FROM stories WHERE id=? AND author=? AND hidden=0 AND expires>?',m[2],id,now()))?.image_key;if(!key)return err('Not found.',404);const o=await env.BUCKET.get(key);if(!o)return err('Not found.',404);return new Response(o.body,{headers:{...headers,'content-type':o.httpMetadata?.contentType||'image/jpeg','cache-control':'private, no-store','content-disposition':'attachment'}});}
  if(!['/api/account','/api/safety'].includes(path)&&!path.startsWith('/api/appeal/')&&!accepted(me)){
@@ -378,16 +378,26 @@ export async function handler(request,env,identity=null){
    else {if(d.active)await run(db,'INSERT OR IGNORE INTO bookmarks(actor,post,created) VALUES(?,?,?)',id,postId,now());else await run(db,'DELETE FROM bookmarks WHERE actor=? AND post=?',id,postId)}
    return json({ok:true});
   }
-  if(act==='comments'&&method==='GET'){const comments=await rows(db,`SELECT c.id,c.body,c.author,c.created,u.handle,CASE WHEN approved_viewer(?,u.id) THEN u.display_name ELSE u.handle END AS display_name,CASE WHEN approved_viewer(?,u.id) THEN u.color ELSE 'rose' END AS color,(approved_viewer(?,u.id) AND u.avatar_key IS NOT NULL) AS has_avatar FROM comments c JOIN profiles u ON c.author=u.id WHERE c.post=? AND c.hidden=0 AND comment_visible(?,c.author,?) ORDER BY c.created LIMIT 100`,id,id,id,postId,id,post.author);const reactions=await commentReactionRows(db,id,postId,post.author);return json({comments:comments.map(c=>({...c,reactions:reactionList(reactions.filter(r=>r.comment===c.id))}))});}
+  if(act==='comments'&&method==='GET'){const comments=await rows(db,`SELECT c.id,c.parent_id,c.reply_depth,c.body,c.author,c.created,u.handle,CASE WHEN approved_viewer(?,u.id) THEN u.display_name ELSE u.handle END AS display_name,CASE WHEN approved_viewer(?,u.id) THEN u.color ELSE 'rose' END AS color,(approved_viewer(?,u.id) AND u.avatar_key IS NOT NULL) AS has_avatar FROM comments c JOIN profiles u ON c.author=u.id WHERE c.post=? AND c.hidden=0 AND comment_thread_visible(?,c.id,?) ORDER BY c.created,c.reply_depth,c.id LIMIT 100`,id,id,id,postId,id,post.author);const reactions=await commentReactionRows(db,id,postId,post.author);const total=await first(db,'SELECT count(*) AS n FROM comments WHERE post=? AND hidden=0 AND comment_thread_visible(?,id,?)',postId,id,post.author);return json({total:Number(total.n),comments:comments.map(c=>({...c,reactions:reactionList(reactions.filter(r=>r.comment===c.id))}))});}
   if(act==='comments'&&method==='POST'){
    const d=await body(request);if(!sharingReviewed(d))return sharingError();const text=safeText(d.text,550);if(!text)return err('Write a comment of up to 550 characters.');
    if(await limited(db,id,'comment',15))return err('Too many comments this hour.',429);
-   await run(db,'INSERT INTO comments(id,post,author,body,created) VALUES(?,?,?,?,?)',uid(),postId,id,text,now());await notice(db,post.author,id,'comment',postId);return json({ok:true},201);
+   const parentId=d.parentId??null;let parent=null;
+   if(parentId!==null){if(!validId(parentId))return err('Choose a valid comment to reply to.');
+    parent=await first(db,'SELECT id,author,reply_depth FROM comments WHERE id=? AND post=? AND comment_thread_visible(?,id,?)',parentId,postId,id,post.author);
+    if(!parent)return err('That comment is unavailable.',404);
+    if(Number(parent.reply_depth)>=3)return err('This conversation has reached the nested reply limit. Reply to an earlier comment.');
+   }
+   const commentId=uid();await run(db,'INSERT INTO comments(id,post,author,body,created,parent_id,reply_depth) VALUES(?,?,?,?,?,?,?)',commentId,postId,id,text,now(),parentId,parent?Number(parent.reply_depth)+1:0);
+   if(parent){if(await first(db,'SELECT 1 WHERE comment_thread_visible(?,?,?)',post.author,commentId,post.author))await notice(db,post.author,id,'reply',postId,commentId);
+    if(parent.author!==post.author&&await first(db,'SELECT 1 WHERE approved_viewer(?,?) AND comment_thread_visible(?,?,?)',parent.author,post.author,parent.author,commentId,post.author))await notice(db,parent.author,id,'reply',postId,commentId);
+   }else await notice(db,post.author,id,'comment',postId);
+   return json({ok:true,id:commentId},201);
   }
  }
  const react=path.match(/^\/api\/comment\/([a-f0-9-]{36})\/reaction$/);
  if(react&&method==='POST'){
-  const commentId=react[1],c=await first(db,'SELECT c.id,c.author,c.post,p.author AS owner FROM comments c JOIN posts p ON p.id=c.post WHERE c.id=? AND c.hidden=0 AND p.hidden=0 AND approved_viewer(?,p.author) AND comment_visible(?,c.author,p.author)',commentId,id,id);
+  const commentId=react[1],c=await first(db,'SELECT c.id,c.author,c.post,p.author AS owner FROM comments c JOIN posts p ON p.id=c.post WHERE c.id=? AND c.hidden=0 AND p.hidden=0 AND approved_viewer(?,p.author) AND comment_thread_visible(?,c.id,p.author)',commentId,id,id);
   if(!c)return err('That comment is unavailable.',404);
   const d=await body(request);
   if(d.emoji!==null&&!commentEmojis.includes(d.emoji))return err('Choose a supported reaction.');
@@ -445,12 +455,12 @@ export async function handler(request,env,identity=null){
   return json({ok:true});
  }
  if(path==='/api/blocks'&&method==='GET')return json({people:await rows(db,`SELECT u.id,CASE WHEN u.privacy_paused_at IS NULL THEN u.handle ELSE '' END AS handle,CASE WHEN u.privacy_paused_at IS NULL THEN u.handle ELSE 'Paused member' END AS display_name,'rose' AS color,false AS has_avatar FROM blocks b JOIN profiles u ON u.id=b.target WHERE b.actor=?`,id)});
- const activityNotices=()=>rows(db,`SELECT n.id,n.kind,n.post,n.created,n.seen,u.id AS actor,
+ const activityNotices=()=>rows(db,`SELECT n.id,n.kind,n.post,n.comment_id,n.created,n.seen,u.id AS actor,
  CASE WHEN approved_viewer(?,u.id) THEN u.display_name ELSE u.handle END AS display_name,u.handle,
  CASE WHEN approved_viewer(?,u.id) THEN u.color ELSE 'rose' END AS color,(approved_viewer(?,u.id) AND u.avatar_key IS NOT NULL) AS has_avatar
  FROM notices n JOIN profiles u ON u.id=n.actor WHERE n.target=? AND member_visible(?,u.id)
- AND (n.post IS NULL OR EXISTS(SELECT 1 FROM posts p WHERE p.id=n.post AND p.hidden=0 AND approved_viewer(?,p.author) AND comment_visible(?,u.id,p.author)))
- ORDER BY n.created DESC LIMIT 80`,id,id,id,id,id,id,id);
+ AND (n.post IS NULL OR EXISTS(SELECT 1 FROM posts p WHERE p.id=n.post AND p.hidden=0 AND approved_viewer(?,p.author) AND comment_visible(?,u.id,p.author) AND (n.comment_id IS NULL OR comment_thread_visible(?,n.comment_id,p.author))))
+ ORDER BY n.created DESC LIMIT 80`,id,id,id,id,id,id,id,id);
  if(path==='/api/activity'&&method==='GET')return json({notices:await activityNotices()});
  if(path==='/api/activity/read'&&method==='POST'){
   const d=await body(request);
@@ -520,7 +530,7 @@ export async function handler(request,env,identity=null){
  if(path==='/api/report'&&method==='POST'){
   const d=await body(request),reason=safeText(d.reason,300);
   if(!reason||!['post','profile','comment','story','message'].includes(d.type)||!validId(d.target))return err('Choose a reason for your report.');
-  let target;if(d.type==='post')target=await canSee(db,id,d.target);else if(d.type==='story')target=await visibleStory(db,id,d.target);else if(d.type==='message')target=await first(db,'SELECT * FROM direct_messages WHERE id=? AND recipient=? AND expires>? AND hidden=0',d.target,id,now());else if(d.type==='profile')target=!await unavailable(db,id,d.target)&&await first(db,'SELECT id FROM profiles WHERE id=?',d.target);else {const c=await first(db,'SELECT * FROM comments WHERE id=? AND hidden=0',d.target);target=c&&await canSee(db,id,c.post)&&await first(db,'SELECT 1 AS yes FROM posts WHERE id=? AND comment_visible(?,?,author)',c.post,id,c.author)}
+  let target;if(d.type==='post')target=await canSee(db,id,d.target);else if(d.type==='story')target=await visibleStory(db,id,d.target);else if(d.type==='message')target=await first(db,'SELECT * FROM direct_messages WHERE id=? AND recipient=? AND expires>? AND hidden=0',d.target,id,now());else if(d.type==='profile')target=!await unavailable(db,id,d.target)&&await first(db,'SELECT id FROM profiles WHERE id=?',d.target);else {const c=await first(db,'SELECT * FROM comments WHERE id=? AND hidden=0',d.target);target=c&&await canSee(db,id,c.post)&&await first(db,'SELECT 1 AS yes FROM posts WHERE id=? AND comment_thread_visible(?,?,author)',c.post,id,c.id)}
   if(!target)return err('Item not found.',404);
   const recentReports=await first(db,'SELECT count(*) AS n FROM reports WHERE reporter=? AND created>?',id,now()-3600000);if(recentReports.n>=12)return err('Too many reports this hour. Contact jourhelp@icloud.com for urgent safety issues.',429);
   const prior=await first(db,'SELECT id FROM reports WHERE reporter=? AND target_type=? AND target_id=? AND status=\'open\'',id,d.type,d.target);

@@ -153,6 +153,36 @@ assert.equal((await request('/api/post/'+p.id,'u3')).status,404);
 await ok('/api/connection/'+c.profile.id,'u1','POST',{action:'approve'});
 assert.equal((await ok('/api/post/'+p.id,'u3')).post.id,p.id);
 assert.equal((await ok('/api/post/'+p.id+'/comments','u3')).comments.length,0);
+// Alice can reply to Bob's visible comment; Charlie follows Alice only and must
+// not see the reply, its reaction/count, or be able to reply/report by guessed ID.
+const reply=(await ok('/api/post/'+p.id+'/comments','u1','POST',{text:'Thank you!',parentId:commentId})).id;
+const secondReply=(await ok('/api/post/'+p.id+'/comments','u2','POST',{text:'You are welcome',parentId:reply})).id;
+const thirdReply=(await ok('/api/post/'+p.id+'/comments','u1','POST',{text:'One more',parentId:secondReply})).id;
+const listed=(await ok('/api/post/'+p.id+'/comments','u2')).comments;
+assert.equal(listed.find(x=>x.id===reply).parent_id,commentId);
+assert.equal(listed.find(x=>x.id===thirdReply).reply_depth,3);
+assert.equal((await request('/api/post/'+p.id+'/comments','u2','POST',{text:'Too deep',parentId:thirdReply})).status,400);
+assert.equal((await ok('/api/post/'+p.id+'/comments','u3')).comments.length,0);
+assert.equal((await ok('/api/post/'+p.id,'u3')).post.comments,0);
+assert.equal((await request('/api/post/'+p.id+'/comments','u3','POST',{text:'Guess',parentId:reply})).status,404);
+assert.equal((await request('/api/comment/'+reply+'/reaction','u3','POST',{emoji:'❤️'})).status,404);
+assert.equal((await request('/api/report','u3','POST',{type:'comment',target:reply,reason:'Guess'})).status,404);
+const otherPost=await ok('/api/posts','u1','POST',{text:'Other synthetic post'});
+assert.equal((await request('/api/post/'+otherPost.id+'/comments','u2','POST',{text:'Wrong post',parentId:commentId})).status,404);
+await ok('/api/post/'+otherPost.id,'u1','DELETE');
+assert.ok((await ok('/api/activity','u2')).notices.some(n=>n.kind==='reply'&&n.comment_id===reply));
+await env.pg.query('UPDATE comments SET hidden=1 WHERE id=$1',[commentId]);
+assert.equal((await ok('/api/post/'+p.id+'/comments','u1')).comments.length,0);
+assert.ok(!(await ok('/api/activity','u2')).notices.some(n=>n.comment_id===reply));
+await env.pg.query('UPDATE comments SET hidden=0 WHERE id=$1',[commentId]);
+await ok('/api/comment/'+reply+'/reaction','u2','POST',{emoji:'👍'});
+await ok('/api/comment/'+reply,'u1','DELETE');
+assert.equal((await ok('/api/post/'+p.id+'/comments','u2')).comments.length,1);
+assert.equal((await env.pg.query('SELECT count(*)::int AS n FROM comments WHERE id IN ($1,$2)',[secondReply,thirdReply])).rows[0].n,0);
+assert.equal((await env.pg.query('SELECT count(*)::int AS n FROM comment_reactions WHERE comment=$1',[reply])).rows[0].n,0);
+assert.ok(!(await ok('/api/activity','u2')).notices.some(n=>n.comment_id===reply));
+console.log('Verified nested replies, inherited audience, cross-post and hidden-thread denial, targeted reply notifications, cascade deletion.');
+
 assert.equal((await request(reactionPath,'u3','POST',{emoji:'❤️'})).status,404);
 await ok('/api/avatar','u1','POST',{photo:png});
 const revPost=await ok('/api/posts','u1','POST',{photo:png,alt:'Synthetic private photo'});
