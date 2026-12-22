@@ -9,7 +9,7 @@ async function request(path,auth=null,method='GET',data,moreHeaders={}){
 }
 const ok=async(...args)=>{const r=await request(...args);assert.ok(r.status<300,JSON.stringify(r));return r.data};
 assert.equal((await ok('/api/me')).signedIn,false);
-const terms={ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,version:'2026-12-22-beta-2'};
+const terms={ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,version:'2026-12-22-beta-3'};
 assert.equal((await request('/api/profile','u1','POST',{handle:'alice',display_name:'Alice'})).status,400);
 assert.equal((await ok('/api/legal')).age,18);
 assert.equal((await request('/api/feed')).status,401);
@@ -82,5 +82,30 @@ await ok('/api/moderation/legal-notice/'+notice.reference,'u1','POST',{action:'d
 assert.equal((await ok('/api/legal/notice-status',null,'POST',{reference:notice.reference,email:'reporter@example.test'})).status,'dismissed');
 await ok('/api/avatar','u2','POST',{photo:null});assert.equal((await ok('/api/me','u2')).profile.has_avatar,false);
 assert.equal((await request('/media/avatar/'+b.profile.id,'u1')).status,404);
+// User erasure must hide content even when object storage is failing, and retain a retry record.
+const retryPost=await ok('/api/posts','u2','POST',{photo:png,alt:'Retry test'});
+const realDelete=env.BUCKET.delete;
+env.BUCKET.delete=async()=>{throw new Error('Simulated storage outage')};
+await ok('/api/post/'+retryPost.id,'u2','DELETE');
+assert.equal((await request('/media/'+retryPost.id,'u1')).status,404);
+assert.ok(env.objects.has('posts/'+retryPost.id));
+assert.ok(env.sqlite.prepare('SELECT * FROM media_cleanup_queue WHERE object_key=?').get('posts/'+retryPost.id));
+assert.equal((await request('/api/maintenance','u2','POST')).status,404);
+assert.equal((await request('/api/maintenance','u2')).status,404);
+const failedCleanup=await ok('/api/maintenance','u1','POST');
+assert.ok(failedCleanup.errors>0&&failedCleanup.pending>0);
+env.BUCKET.delete=realDelete;
+// Orphan scanner only removes old, unreferenced application-owned objects.
+const oldOrphan='stories/'+crypto.randomUUID(),freshOrphan='avatars/'+crypto.randomUUID(),unknown='unrelated/'+crypto.randomUUID();
+for(const k of [oldOrphan,freshOrphan,unknown])await env.BUCKET.put(k,new Uint8Array([0]),{});
+env.objects.get(oldOrphan).uploaded=new Date(Date.now()-2*86400000);
+env.objects.get(unknown).uploaded=new Date(Date.now()-2*86400000);
+// Even a moderation-hidden post remains referenced; we preserve its image until the owner erases it.
+env.objects.get('posts/'+photo.id).uploaded=new Date(Date.now()-2*86400000);
+let scheduledPromise;await worker.scheduled({},env,{waitUntil(p){scheduledPromise=p}});await scheduledPromise;
+assert.ok(!env.objects.has(oldOrphan));assert.ok(!env.objects.has('posts/'+retryPost.id));assert.ok(env.objects.has(freshOrphan));assert.ok(env.objects.has(unknown));assert.ok(env.objects.has('posts/'+photo.id));
+const cleanup=await ok('/api/maintenance','u1');assert.ok(cleanup.last_success&&cleanup.pending===0);
+await ok('/api/post/'+photo.id,'u2','DELETE');assert.ok(!env.objects.has('posts/'+photo.id));
+await env.BUCKET.delete([freshOrphan,unknown]);
 await ok('/api/account','u2','DELETE',{confirm:'DELETE'});assert.equal((await ok('/api/me','u2')).profile,null);assert.equal(env.objects.size,0);assert.equal((await ok('/api/feed','u1')).posts[0].likes,0);
-console.log('Verified identity, unique usernames, per-account ownership, feeds, follows, likes, comments, bookmarks, media, activity, search, blocking, moderation, deletion, age and terms gates, private notices, appeal decisions, avatar removal and 24-hour expiry.');
+console.log('Verified identity, unique usernames, per-account ownership, feeds, follows, likes, comments, bookmarks, media, activity, search, blocking, moderation, deletion, age and terms gates, private notices, appeal decisions, avatar removal 24-hour expiry, storage outage retry, old orphan removal, owner-only maintenance, and scheduled handler.');

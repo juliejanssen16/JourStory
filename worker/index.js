@@ -3,7 +3,7 @@ const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:
 const err=(message,status=400)=>json({error:message},status);
 const now=()=>Date.now(), uid=()=>crypto.randomUUID();
 const colors=['rose','lavender','peach','sage','blue','plum'];
-const TERMS_VERSION='2026-12-22-beta-2';
+const TERMS_VERSION='2026-12-22-beta-3';
 const DAY=86400000;
 const accepted=p=>!!p&&p.age_confirmed===1&&p.accepted_version===TERMS_VERSION;
 const first=(db,s,...a)=>db.prepare(s).bind(...a).first();
@@ -95,17 +95,51 @@ function imageBytes(data){
 async function visibleStory(db,actor,storyId){
  return first(db,`SELECT s.* FROM stories s WHERE s.id=? AND s.hidden=0 AND s.expires>? AND ${allowed('s')}`,storyId,now(),actor,actor);
 }
-async function pruneExpired(env){
- if(!env.DB)return {stories:0,notices:0};const db=env.DB;
- const expired=await rows(db,'SELECT id,image_key FROM stories WHERE expires<=? LIMIT 100',now());
- let removed=0;
- for(const story of expired){
-  if(story.image_key){if(!env.BUCKET)continue;await env.BUCKET.delete(story.image_key)}
-  await run(db,'DELETE FROM stories WHERE id=? AND expires<=?',story.id,now());removed++;
+async function isReferenced(db,key){
+ return !!await first(db,'SELECT 1 AS yes FROM profiles WHERE avatar_key=? UNION ALL SELECT 1 FROM posts WHERE image_key=? UNION ALL SELECT 1 FROM stories WHERE image_key=? LIMIT 1',key,key,key);
+}
+async function drainMediaQueue(env){
+ const db=env.DB,queue=await rows(db,'SELECT object_key FROM media_cleanup_queue ORDER BY queued,object_key LIMIT 100');
+ let removed=0,errors=0;
+ for(const {object_key:key} of queue){
+  try{
+   if(await isReferenced(db,key)){await run(db,'DELETE FROM media_cleanup_queue WHERE object_key=?',key);continue}
+   if(!env.BUCKET)throw new Error('Storage unavailable');
+   await env.BUCKET.delete(key);
+   await run(db,'DELETE FROM media_cleanup_queue WHERE object_key=?',key);removed++;
+  }catch{errors++}
  }
+ return {removed,errors};
+}
+async function scanOrphanMedia(env){
+ if(!env.BUCKET?.list)return {queued:0,errors:1};
+ const db=env.DB,state=await first(db,'SELECT orphan_cursor FROM retention_state WHERE slot=1');
+ try{
+  const result=await env.BUCKET.list({limit:100,...(state?.orphan_cursor?{cursor:state.orphan_cursor}:{})});
+  let queued=0;
+  for(const obj of result.objects){
+   // Only application-created unique image keys, and never an in-flight upload.
+   if(!/^(avatars|posts|stories)\/[a-f0-9-]{36}$/.test(obj.key)||!(new Date(obj.uploaded).getTime()<=now()-DAY))continue;
+   if(!await isReferenced(db,obj.key)){await run(db,'INSERT OR IGNORE INTO media_cleanup_queue(object_key,queued) VALUES(?,?)',obj.key,now());queued++}
+  }
+  await run(db,'UPDATE retention_state SET orphan_cursor=? WHERE slot=1',result.truncated&&result.cursor?result.cursor:null);
+  return {queued,errors:0};
+ }catch{return {queued:0,errors:1}}
+}
+async function pruneExpired(env,full=false){
+ if(!env.DB)return {stories:0,notices:0,objects:0,pending:0,errors:1};const db=env.DB;
+ // Remove visibility and persist the image cleanup queue atomically via database triggers.
+ const expired=await rows(db,'SELECT id FROM stories WHERE expires<=? ORDER BY expires LIMIT 100',now());
+ let removed=0;
+ for(const story of expired)removed+=(await run(db,'DELETE FROM stories WHERE id=? AND expires<=?',story.id,now())).meta?.changes||0;
  const n=await run(db,"DELETE FROM legal_notices WHERE status<>'open' AND reviewed<?",now()-180*DAY);
  await run(db,"DELETE FROM reports WHERE status<>'open' AND created<?",now()-180*DAY);
- return {stories:removed,notices:n.meta?.changes||0};
+ if(full)await run(db,'INSERT OR IGNORE INTO retention_state(slot) VALUES(1)');
+ const orphan=full?await scanOrphanMedia(env):{queued:0,errors:0};
+ const drained=await drainMediaQueue(env),errors=orphan.errors+drained.errors;
+ const pending=(await first(db,'SELECT count(*) AS n FROM media_cleanup_queue')).n;
+ if(full)await run(db,'UPDATE retention_state SET last_run=?,last_success=CASE WHEN ?=0 THEN ? ELSE last_success END,stories_removed=?,objects_removed=?,errors=? WHERE slot=1',now(),errors,now(),removed,drained.removed,errors);
+ return {stories:removed,notices:n.meta?.changes||0,objects:drained.removed,pending,orphans:orphan.queued,errors};
 }
 async function recordModeration(db,{recipient,type,target,reason,basis,action}){
  if(recipient)await run(db,'INSERT INTO moderation_actions(id,recipient,target_type,target_id,reason,basis,action,created) VALUES(?,?,?,?,?,?,?,?)',uid(),recipient,type,target,reason,basis,action,now());
@@ -185,14 +219,14 @@ async function handler(request,env,ctx){
   }
   if(!ownMedia)return err('Review the updated terms and confirm you are 18 or older before using JourStory.',403);
  }
- if(ctx?.waitUntil)ctx.waitUntil(pruneExpired(env).catch(()=>{}));else await pruneExpired(env);
+ if(path!=='/api/maintenance'){if(ctx?.waitUntil)ctx.waitUntil(pruneExpired(env).catch(()=>{}));else await pruneExpired(env);}
  if(path==='/api/avatar'&&method==='POST'){
   const d=await body(request);if(d.photo!==null&&typeof d.photo!=='string')return err('Choose a photo or remove it.');
-  if(!env.BUCKET)return err('Photo storage is not ready.',503);
+  if(d.photo&&!env.BUCKET)return err('Photo storage is not ready.',503);
   let key=null;
   if(d.photo){let img;try{img=imageBytes(d.photo)}catch(error){return err(error.message)}key='avatars/'+uid();await env.BUCKET.put(key,img.bytes,{httpMetadata:{contentType:img.mime}})}
-  try{await run(db,'UPDATE profiles SET avatar_key=? WHERE id=?',key,id)}catch(error){if(key)await env.BUCKET.delete(key);throw error}
-  if(me.avatar_key)await env.BUCKET.delete(me.avatar_key);
+  try{await run(db,'UPDATE profiles SET avatar_key=? WHERE id=?',key,id)}catch(error){if(key)await run(db,'INSERT OR IGNORE INTO media_cleanup_queue(object_key,queued) VALUES(?,?)',key,now());throw error}
+  await drainMediaQueue(env);
   return json({profile:publicProfile(await first(db,'SELECT * FROM profiles WHERE id=?',id))});
  }
  if(path==='/api/stories'&&method==='GET'){
@@ -205,13 +239,12 @@ async function handler(request,env,ctx){
   const count=await first(db,'SELECT count(*) AS n FROM stories WHERE author=? AND created>?',id,now()-3600000);if(count.n>=10)return err('You can share up to ten stories per hour.',429);
   const storyId=uid(),created=now();let key=null;
   if(d.photo){if(!env.BUCKET)return err('Photo storage is not ready.',503);let img;try{img=imageBytes(d.photo)}catch(e){return err(e.message)}key='stories/'+storyId;await env.BUCKET.put(key,img.bytes,{httpMetadata:{contentType:img.mime}})}
-  try{await run(db,'INSERT INTO stories(id,author,body,image_key,alt,created,expires) VALUES(?,?,?,?,?,?,?)',storyId,id,text,key,alt,created,created+DAY)}catch(e){if(key)await env.BUCKET.delete(key);throw e}
+  try{await run(db,'INSERT INTO stories(id,author,body,image_key,alt,created,expires) VALUES(?,?,?,?,?,?,?)',storyId,id,text,key,alt,created,created+DAY)}catch(e){if(key)await run(db,'INSERT OR IGNORE INTO media_cleanup_queue(object_key,queued) VALUES(?,?)',key,now());throw e}
   return json({id:storyId},201);
  }
  if(path.startsWith('/api/story/')&&method==='DELETE'){
   const storyId=path.split('/').pop(),story=await first(db,'SELECT * FROM stories WHERE id=? AND author=?',storyId,id);if(!story)return err('Story is unavailable.',404);
-  if(story.image_key){if(!env.BUCKET)return err('Photo storage is temporarily unavailable.',503);await env.BUCKET.delete(story.image_key);}
-  await run(db,'DELETE FROM stories WHERE id=? AND author=?',storyId,id);return json({ok:true});
+  await run(db,'DELETE FROM stories WHERE id=? AND author=?',storyId,id);await drainMediaQueue(env);return json({ok:true});
  }
  if(path.startsWith('/media/avatar/')&&method==='GET'){
   const target=path.split('/').pop();if(!validId(target)||await unavailable(db,id,target))return err('Not found.',404);
@@ -256,14 +289,14 @@ async function handler(request,env,ctx){
   if(count.n>=20)return err('You have posted quite a lot this hour. Take a moment and try again later.',429);
   const postId=uid();let key=null;
   if(d.photo){if(!env.BUCKET)return err('Photo storage is not ready.',503);let img;try{img=imageBytes(d.photo)}catch(e){return err(e.message)}key='posts/'+postId;await env.BUCKET.put(key,img.bytes,{httpMetadata:{contentType:img.mime}})}
-  try{await run(db,'INSERT INTO posts(id,author,body,image_key,alt,created) VALUES(?,?,?,?,?,?)',postId,id,text,key,alt,now())}catch(e){if(key)await env.BUCKET.delete(key);throw e}
+  try{await run(db,'INSERT INTO posts(id,author,body,image_key,alt,created) VALUES(?,?,?,?,?,?)',postId,id,text,key,alt,now())}catch(e){if(key)await run(db,'INSERT OR IGNORE INTO media_cleanup_queue(object_key,queued) VALUES(?,?)',key,now());throw e}
   return json({id:postId},201);
  }
  const route=path.match(/^\/api\/post\/([a-f0-9-]{36})(?:\/(like|save|comments))?$/);
  if(route){
-  const [,postId,act]=route,post=await canSee(db,id,postId);if(!post)return err('That story is unavailable.',404);
+  const [,postId,act]=route,post=method==='DELETE'&&!act?(await first(db,'SELECT * FROM posts WHERE id=? AND author=?',postId,id)||await canSee(db,id,postId)):await canSee(db,id,postId);if(!post)return err('That story is unavailable.',404);
   if(!act&&method==='GET')return json({post:(await postRows(db,id,'AND p.id=?',[postId]))[0]});
-  if(!act&&method==='DELETE'){if(post.author!==id)return err('You can delete only your own stories.',403);if(post.image_key){if(!env.BUCKET)return err('Photo storage is temporarily unavailable; try again.',503);await env.BUCKET.delete(post.image_key)}await run(db,'DELETE FROM posts WHERE id=? AND author=?',postId,id);return json({ok:true})}
+  if(!act&&method==='DELETE'){if(post.author!==id)return err('You can delete only your own stories.',403);await run(db,'DELETE FROM posts WHERE id=? AND author=?',postId,id);await drainMediaQueue(env);return json({ok:true})}
   if((act==='like'||act==='save')&&method==='POST'){
    const d=await body(request);if(typeof d.active!=='boolean')return err('Invalid action.');
    if(act==='like'){if(d.active){const r=await run(db,'INSERT OR IGNORE INTO likes(post,actor,created) VALUES(?,?,?)',postId,id,now());if(r.meta?.changes)await notice(db,post.author,id,'like',postId)}else await run(db,'DELETE FROM likes WHERE post=? AND actor=?',postId,id)}
@@ -320,7 +353,8 @@ async function handler(request,env,ctx){
   if(d.hide===true){const tables={post:'posts',comment:'comments',story:'stories'},table=tables[d.targetType],basis=safeText(d.basis,300);if(!table||!validId(d.targetId)||!basis||d.action!=='actioned')return err('To hide content, identify the exact item and legal or rule basis.');const item=await first(db,'SELECT author FROM '+table+' WHERE id=?',d.targetId);if(!item)return err('Content not found. Check its ID.');await run(db,'UPDATE '+table+' SET hidden=1 WHERE id=?',d.targetId);await recordModeration(db,{recipient:item.author,type:d.targetType,target:d.targetId,reason,basis,action:'Content hidden by human moderator following an illegal-content notice'});}
   await run(db,'UPDATE legal_notices SET status=?,resolution=?,reviewed=? WHERE id=?',d.action,reason,now(),nid);return json({ok:true});
  }
- if(path==='/api/maintenance'&&method==='POST'&&admin)return json(await pruneExpired(env));
+ if(path==='/api/maintenance'&&method==='POST'&&admin)return json(await pruneExpired(env,true));
+ if(path==='/api/maintenance'&&method==='GET'&&admin){const r=await first(db,'SELECT last_run,last_success,stories_removed,objects_removed,errors FROM retention_state WHERE slot=1');return json({...r||{last_run:null,last_success:null,stories_removed:0,objects_removed:0,errors:0},pending:(await first(db,'SELECT count(*) AS n FROM media_cleanup_queue')).n,expired:(await first(db,'SELECT count(*) AS n FROM stories WHERE expires<=?',now())).n});}
  if(path.startsWith('/api/moderation/')&&method==='POST'&&admin){
   const reportId=path.split('/').pop(),d=await body(request),r=await first(db,'SELECT * FROM reports WHERE id=?',reportId),reason=safeText(d.reason,1200),basis=safeText(d.basis,300);
   if(!r||!['dismiss','hide'].includes(d.action)||!reason||!basis)return err('Provide a reason and rule or legal basis for your decision.');
@@ -334,12 +368,10 @@ async function handler(request,env,ctx){
  }
  if(path==='/api/account'&&method==='DELETE'){
   const d=await body(request);if(d.confirm!=='DELETE')return err('Type DELETE to confirm.');
-  const media=await rows(db,'SELECT image_key FROM posts WHERE author=? AND image_key IS NOT NULL UNION ALL SELECT image_key FROM stories WHERE author=? AND image_key IS NOT NULL',id,id);if(me.avatar_key)media.push({image_key:me.avatar_key});
-  if(media.length){if(!env.BUCKET)return err('Photo storage is temporarily unavailable; try again.',503);for(let i=0;i<media.length;i+=100)await env.BUCKET.delete(media.slice(i,i+100).map(m=>m.image_key));}
-  await run(db,'DELETE FROM profiles WHERE id=? AND auth_id=?',id,auth);return json({ok:true});
+  await run(db,'DELETE FROM profiles WHERE id=? AND auth_id=?',id,auth);await drainMediaQueue(env);return json({ok:true});
  }
  return err('Not found.',404);
 }
-export default {async scheduled(event,env,ctx){ctx.waitUntil(pruneExpired(env));},async fetch(request,env,ctx){
+export default {async scheduled(event,env,ctx){ctx.waitUntil(pruneExpired(env,true));},async fetch(request,env,ctx){
  try{return await handler(request,env,ctx)}catch(e){console.error('JourStory request error',e?.name,e?.status||500);return err(e?.status?e.message:'Something went wrong. Please try again.',e?.status||500);}
 }};

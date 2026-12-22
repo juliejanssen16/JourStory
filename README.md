@@ -1,6 +1,6 @@
 # JourStory
 
-A private 18+ beta with text and photo posts, profile photos, 24-hour stories, chronological and following feeds, private bookmarks, comments, likes, follows, search, notifications, blocking, reporting, and owner moderation. Dutch/English draft terms, privacy notices, legal notices, moderation reasons and appeals, export/erasure and optional device-local comfort saving are built in. See [the EU launch checklist](docs/EU-LAUNCH-CHECKLIST.md) before opening the site to others. The owner confirmed jourhelp@icloud.com for JourStory contact.
+A private 18+ beta with text and photo posts, profile photos, 24-hour stories, chronological and following feeds, private bookmarks, comments, likes, follows, search, notifications, blocking, reporting, and owner moderation. Dutch/English draft terms, privacy notices, legal notices, moderation reasons and appeals, export/erasure and optional device-local comfort saving are built in. See [the EU launch checklist](docs/EU-LAUNCH-CHECKLIST.md) before opening the site to others. Julie Janssen confirmed JourStory is a personal hobby project and jourhelp@icloud.com is the contact. [Owner launch playbook](docs/OWNER-LAUNCH-PLAYBOOK.md) records remaining checks and operational templates.
 
 ## Hosting and privacy
 
@@ -8,7 +8,7 @@ A private 18+ beta with text and photo posts, profile photos, 24-hour stories, c
 
 The production Worker uses the host's verified ChatGPT identity headers. It never uses the local preview identity. Profiles store a separate public ID and a unique handle; authentication identifiers are never returned to other members. D1 stores relational records; R2 stores bounded, validated photo uploads, served only after a visibility check. All writes are authorized server-side. The first profile in the initially owner-private beta receives moderation access. Do not open the site to additional members before the owner has created a profile. No direct messaging or anonymous posting in this initial version. Membership is controlled by Site sharing.
 
-This is an early private beta, not a fully hardened public platform. Before any wider launch, review abuse handling, age policy, privacy/terms, limits, and hosting costs. No paid plans are enabled by this source. Profile deletion removes posts, media, interactions and profile details.
+This is an early private beta, not a fully hardened public platform. Before any wider launch, review abuse handling, age policy, privacy/terms, limits, and hosting costs. No paid plans are enabled by this source. Profile deletion removes live posts, interactions and profile details; associated media enters a retryable cleanup queue.
 
 ## Development
 
@@ -19,4 +19,4 @@ Use Node.js 24+ (no npm dependencies required). Clone the repository and run the
 - npm run validate verifies artifact format.
 - npm run dev uses a synthetic local identity with ephemeral data; it is not production authentication.
 
-No third-party scripts or analytics. Remembering the low-stimulation preference is optional and can be turned off. Stories are invisible after exactly 24h; deletion runs on access and via owner maintenance. A verified scheduled purge and moderation notice delivery must be configured before opening a public site.
+No third-party scripts or analytics. Remembering the low-stimulation preference is optional and can be turned off. Stories are invisible after exactly 24h; deletion runs on access and via owner maintenance. Expired/deleted media uses a retryable cleanup queue plus bounded old-orphan scan with progress status in owner Settings. The scheduled Worker handler is locally tested, but a verified independent hosted scheduler and moderation notice delivery must be configured before opening a public site. No claim of certified compliance or EU-only storage is made.
