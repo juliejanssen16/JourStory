@@ -79,7 +79,7 @@ async function loadView({quiet=false}={}){if(state.suspension){suspensionView();
   else{state.view='home';return loadView()}
  }catch(error){if(seq===state.seq)main.innerHTML=empty('♡','Couldn’t open this page',error.message,'<button class="secondary" data-action="refresh">Try again</button>')}
 }
-function go(view,extra){dismiss();state.view=view;dmPeerId=view==='messages'?(extra||null):null;state.person=view==='person'?extra:null;state.post=view==='post'?extra:null;state.commentOpen.clear();if(view==='explore')state.query='';history.replaceState(null,'','#'+(view==='person'||view==='post'||(view==='messages'&&extra)?view+'/'+extra:view));loadView();window.scrollTo({top:0,behavior:'instant'})}
+function go(view,extra){dismiss();if(state.view==='messages'){if(view!=='messages')dmLeave();else if(dmPeerId!==(extra||null))dmStopTyping()}state.view=view;dmPeerId=view==='messages'?(extra||null):null;state.person=view==='person'?extra:null;state.post=view==='post'?extra:null;state.commentOpen.clear();if(view==='explore')state.query='';history.replaceState(null,'','#'+(view==='person'||view==='post'||(view==='messages'&&extra)?view+'/'+extra:view));loadView();window.scrollTo({top:0,behavior:'instant'})}
 function postById(id){return state.posts.find(x=>x.id===id)}
 const commentEmojis=[['❤️','Love'],['👍','Like'],['🥰','Care'],['😂','Laugh'],['😮','Wow'],['😢','Sad']];
 function commentReactionButtons(id,reactions=[]){

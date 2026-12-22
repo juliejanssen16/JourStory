@@ -16,10 +16,12 @@ export async function makeEnv(){
  await pg.exec(readFileSync(new URL('../supabase/migrations/20261222230900_mutual_messages.sql',import.meta.url),'utf8'));
  await pg.exec(readFileSync(new URL('../supabase/migrations/20261222231700_threaded_comments.sql',import.meta.url),'utf8'));
  await pg.exec(readFileSync(new URL('../supabase/migrations/20261222232200_dm_reactions.sql',import.meta.url),'utf8'));
+ await pg.exec("CREATE SCHEMA realtime; CREATE TABLE realtime.messages(topic text, extension text, payload jsonb, event text, private boolean); ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY; CREATE FUNCTION realtime.topic() RETURNS text LANGUAGE sql STABLE AS $$SELECT current_setting('realtime.topic',true)$$; CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$SELECT NULL::uuid$$; CREATE FUNCTION realtime.send(payload jsonb,event text,topic text,private boolean) RETURNS void LANGUAGE sql AS $$INSERT INTO realtime.messages VALUES(topic,'broadcast',payload,event,private)$$;");
+ await pg.exec(readFileSync(new URL('../supabase/migrations/20261222232600_live_dm_typing.sql',import.meta.url),'utf8'));
  await pg.exec("SET search_path TO jourstory,public");
  const tx={async unsafe(sql,args){const r=await pg.query(sql,args);const rows=r.rows.map(row=>Object.fromEntries(Object.entries(row).map(([k,v])=>[k,typeof v==='bigint'?Number(v):v])));rows.count=r.affectedRows||0;return rows}};
- const objects=new Map();
- return {pg,DB:pgAdapter(tx),OWNER_EMAIL:'owner@example.test',ALLOWED_ORIGINS:['https://jourstory.test'],JOURSTORY_OPEN_REGISTRATION:'1',JOURSTORY_PILOT_AVAILABLE:true,JOURSTORY_VISITOR_NOTICES:'1',LEGAL:{version:'2026-12-22-supabase-1'},objects,BUCKET:{
+ const objects=new Map(),dmSignals=[];
+ return {pg,dmSignals,DM_SIGNAL:account=>dmSignals.push({topic:'jourstory-inbox:'+account,event:'dm-refresh',payload:{},private:true}),DB:pgAdapter(tx),OWNER_EMAIL:'owner@example.test',ALLOWED_ORIGINS:['https://jourstory.test'],JOURSTORY_OPEN_REGISTRATION:'1',JOURSTORY_PILOT_AVAILABLE:true,JOURSTORY_VISITOR_NOTICES:'1',LEGAL:{version:'2026-12-22-supabase-1'},objects,BUCKET:{
   async put(key,bytes,opts){objects.set(key,{bytes:new Uint8Array(bytes),httpMetadata:opts?.httpMetadata,uploaded:new Date()})},
   async get(key){const o=objects.get(key);return o?{body:o.bytes,httpMetadata:o.httpMetadata}:null},
   async delete(keys){for(const k of Array.isArray(keys)?keys:[keys])objects.delete(k)},

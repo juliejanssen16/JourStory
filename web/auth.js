@@ -24,7 +24,16 @@ function refreshPrivateMedia(){
 }
 let queued=false;const observer=new MutationObserver(()=>{if(queued)return;queued=true;queueMicrotask(()=>{queued=false;refreshPrivateMedia()})});observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-private-media']});
 function clearMedia(){for(const [img,job] of activeImages){job.abort.abort();if(job.url)URL.revokeObjectURL(job.url);img.removeAttribute('src')}activeImages.clear()}
-window.JSAuth={api,ready,media,refreshPrivateMedia,config:()=>config,recovering:()=>recovering,clearMedia,
+// Subscribe only to the caller's own private refresh topic. The event has no
+// message or typing payload; actual data always passes the normal authenticated API.
+async function subscribeDmSignal(onChange,onStatus){
+ const {data,error}=await auth.auth.getSession();if(error||!data.session?.user?.id)throw Error('Sign in to receive live messages.');
+ await auth.realtime.setAuth(data.session.access_token);
+ const channel=auth.channel('jourstory-inbox:'+data.session.user.id,{config:{private:true}});
+ channel.on('broadcast',{event:'dm-refresh'},()=>onChange()).subscribe(status=>onStatus(status));
+ return ()=>{void auth.removeChannel(channel);};
+}
+window.JSAuth={api,ready,media,refreshPrivateMedia,config:()=>config,recovering:()=>recovering,clearMedia,subscribeDmSignal,
  async signIn(email,password){const {data,error}=await auth.auth.signInWithPassword({email,password});providerError(error);if(!data?.session)throw Error('No sign-in session was returned. Please try again.');return true;},
  async signUp(email,password,policy){if(!config.registrationOpen||!config.emailRegistration)throw Error('Email registration is not available yet.');if(!policy?.ageConfirmed||!policy.acceptTerms||!policy.privacyAcknowledged||!policy.version)throw Error('Please review and check all three boxes.');const {data,error}=await auth.auth.signUp({email,password,options:{emailRedirectTo:currentUrl(),data:{jourstory_age_confirmed:true,jourstory_terms_accepted:true,jourstory_privacy_acknowledged:true,jourstory_policy_version:policy.version}}});providerError(error);return !!data.session},
  async google(){if(!config.googleReady)throw Error('Google sign-in is not ready yet.');const {error}=await auth.auth.signInWithOAuth({provider:'google',options:{redirectTo:currentUrl()}});providerError(error)},

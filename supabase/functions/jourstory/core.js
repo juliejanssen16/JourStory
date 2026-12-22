@@ -79,6 +79,7 @@ async function dmPeer(db,id,peer){
  WHERE p.id=? AND p.dm_enabled AND p.age_confirmed=1 AND p.accepted_version=?
  AND approved_viewer(?,p.id) AND approved_viewer(p.id,?)`,peer,TERMS_VERSION,id,id);
 }
+async function dmSignal(db,env,...ids){if(!env.DM_SIGNAL)return;for(const id of new Set(ids)){const p=await first(db,'SELECT auth_id FROM profiles WHERE id=?',id);if(p)env.DM_SIGNAL(p.auth_id);}}
 async function dmReactionRows(db,viewer,messages){
  if(!messages.length)return [];
  return rows(db,`SELECT r.message,r.emoji,count(*) AS count,bool_or(r.actor=?) AS selected
@@ -178,6 +179,7 @@ async function pruneExpired(env,full=false){
  const expired=await rows(db,'SELECT id FROM stories WHERE expires<=? ORDER BY expires LIMIT 100',now());
  let removed=0;
  for(const story of expired)removed+=(await run(db,'DELETE FROM stories WHERE id=? AND expires<=?',story.id,now())).meta?.changes||0;
+ await run(db,'DELETE FROM dm_typing WHERE expires<=?',now());
  await run(db,'DELETE FROM direct_messages WHERE expires<=?',now());
  await run(db,'DELETE FROM dm_report_evidence WHERE expires<=?',now());
  const n=await run(db,"DELETE FROM legal_notices WHERE status IN ('dismissed','actioned') AND GREATEST(reviewed,COALESCE(receipt_sent_at,0),COALESCE(decision_sent_at,0))<? AND (email='' OR (receipt_sent_at IS NOT NULL AND decision_sent_at IS NOT NULL))",now()-180*DAY);
@@ -488,7 +490,7 @@ export async function handler(request,env,identity=null){
  if(path==='/api/dm/preference'&&method==='POST'){
   const d=await body(request);if(typeof d.enabled!=='boolean')return err('Choose whether to allow messages.');
   if(d.enabled&&(!await dmGate(db,env)||d.reviewed!==true))return err('Review the message privacy rules before enabling.',403);
-  await run(db,'UPDATE profiles SET dm_enabled=? WHERE id=?',d.enabled,id);return json({enabled:d.enabled});
+  await run(db,'UPDATE profiles SET dm_enabled=? WHERE id=?',d.enabled,id);if(!d.enabled)await run(db,'DELETE FROM dm_typing WHERE actor=? OR recipient=?',id,id);return json({enabled:d.enabled});
  }
  if(path==='/api/dm/erase-all'&&method==='POST'){
   const d=await body(request);if(d.confirm!=='DELETE')return err('Confirm deletion.');
@@ -502,18 +504,28 @@ export async function handler(request,env,identity=null){
   }
   await run(db,'UPDATE dm_control SET enabled=?,reviewed_at=? WHERE slot=1',d.enabled,d.enabled?now():null);return json({enabled:d.enabled});
  }
- const dmRoute=path.match(/^\/api\/dm\/([a-f0-9-]{36})(?:\/(read|erase))?$/);
+ const dmRoute=path.match(/^\/api\/dm\/([a-f0-9-]{36})(?:\/(read|erase|typing))?$/);
  if(dmRoute){
   const [,peer,action]=dmRoute;
   if(action==='erase'&&method==='POST'){
    const d=await body(request);if(d.confirm!=='DELETE')return err('Confirm deletion.');
-   await run(db,'DELETE FROM direct_messages WHERE (author=? AND recipient=?) OR (author=? AND recipient=?)',id,peer,peer,id);return json({ok:true});
+   await run(db,'DELETE FROM direct_messages WHERE (author=? AND recipient=?) OR (author=? AND recipient=?)',id,peer,peer,id);await dmSignal(db,env,id,peer);return json({ok:true});
   }
   if(!await dmGate(db,env)||!me.dm_enabled)return err('Messaging is not enabled.',403);
   const partner=await dmPeer(db,id,peer);if(!partner)return err('This conversation is unavailable. Both members must approve each other and enable messages.',404);
   if(!action&&method==='GET'){
    const messages=await rows(db,`SELECT id,author,body,created,expires,seen FROM direct_messages WHERE ((author=? AND recipient=?) OR (author=? AND recipient=?)) AND hidden=0 AND expires>? ORDER BY created DESC,id DESC LIMIT 100`,id,peer,peer,id,now());
-   const reactions=await dmReactionRows(db,id,messages.map(m=>m.id));return json({peer:partner,messages:messages.reverse().map(m=>({...m,reactions:reactionList(reactions.filter(r=>r.message===m.id))}))});
+   const reactions=await dmReactionRows(db,id,messages.map(m=>m.id));const t=await first(db,'SELECT expires FROM dm_typing WHERE actor=? AND recipient=? AND expires>?',peer,id,now());return json({peer:partner,typingForMs:Math.max(0,Math.min(7000,Number(t?.expires||0)-now())),messages:messages.reverse().map(m=>({...m,reactions:reactionList(reactions.filter(r=>r.message===m.id))}))});
+  }
+  if(action==='typing'&&method==='POST'){
+   const d=await body(request);if(typeof d.active!=='boolean')return err('Invalid typing status.');
+   if(d.active){
+    if(await limited(db,id,'dm-typing',20,60000))return err('Please slow down typing updates.',429);
+    const t=now();
+    const r=await run(db,'INSERT INTO dm_typing(actor,recipient,expires) VALUES(?,?,?) ON CONFLICT(actor) DO UPDATE SET recipient=excluded.recipient,expires=excluded.expires WHERE dm_typing.recipient<>excluded.recipient OR dm_typing.expires<=?',id,peer,t+7000,t+3500);
+    if(r.meta?.changes)await dmSignal(db,env,peer);
+   }else{const r=await run(db,'DELETE FROM dm_typing WHERE actor=? AND recipient=?',id,peer);if(r.meta?.changes)await dmSignal(db,env,peer);}
+   return json({ok:true});
   }
   if(action==='read'&&method==='POST'){
    const d=await body(request),ids=Array.isArray(d.ids)?d.ids.filter(validId).slice(0,100):[];
@@ -526,7 +538,7 @@ export async function handler(request,env,identity=null){
    await lockPair(db,id,peer);
    if(!await dmGate(db,env)||!await dmPeer(db,id,peer))return err('This conversation is no longer available.',404);
    if(await limited(db,id,'dm-send',40)||await limited(db,id,'dm-minute',8,60000))return err('Please slow down and try again later.',429);
-   const t=now();await run(db,'INSERT INTO direct_messages(id,author,recipient,body,created,expires) VALUES(?,?,?,?,?,?)',uid(),id,peer,text,t,t+30*DAY);return json({ok:true},201);
+   const t=now();await run(db,'INSERT INTO direct_messages(id,author,recipient,body,created,expires) VALUES(?,?,?,?,?,?)',uid(),id,peer,text,t,t+30*DAY);await run(db,'DELETE FROM dm_typing WHERE actor=?',id);await dmSignal(db,env,id,peer);return json({ok:true},201);
   }
  }
  const dmReact=path.match(/^\/api\/dm-message\/([a-f0-9-]{36})\/reaction$/);
@@ -544,12 +556,12 @@ export async function handler(request,env,identity=null){
    if(await limited(db,id,'dm-reaction',60))return err('Please slow down your interactions.',429);
    await run(db,'INSERT INTO dm_reactions(message,actor,emoji,created) SELECT id,?,?,? FROM direct_messages WHERE id=? AND (author=? OR recipient=?) AND hidden=0 AND expires>? ON CONFLICT(message,actor) DO UPDATE SET emoji=excluded.emoji,created=excluded.created',id,d.emoji,now(),mid,id,id,now());
   }
-  return json({reactions:reactionList(await dmReactionRows(db,id,[mid]))});
+  await dmSignal(db,env,id,peer);return json({reactions:reactionList(await dmReactionRows(db,id,[mid]))});
  }
  const dmDelete=path.match(/^\/api\/dm-message\/([a-f0-9-]{36})$/);
  if(dmDelete&&method==='DELETE'){
-  const r=await run(db,'DELETE FROM direct_messages WHERE id=? AND (author=? OR recipient=?)',dmDelete[1],id,id);
-  if(!r.meta?.changes)return err('Message unavailable.',404);return json({ok:true});
+  const m=await first(db,'SELECT author,recipient FROM direct_messages WHERE id=? AND (author=? OR recipient=?)',dmDelete[1],id,id);
+  if(!m)return err('Message unavailable.',404);await run(db,'DELETE FROM direct_messages WHERE id=? AND (author=? OR recipient=?)',dmDelete[1],id,id);await dmSignal(db,env,m.author,m.recipient);return json({ok:true});
  }
  if(path==='/api/report'&&method==='POST'){
   const d=await body(request),reason=safeText(d.reason,300);

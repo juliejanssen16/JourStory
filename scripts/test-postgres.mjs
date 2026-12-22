@@ -86,8 +86,21 @@ assert.equal((await request('/api/dm/owner','u1','POST',{enabled:true,reviewed:f
 await ok('/api/dm/owner','u1','POST',{enabled:true,reviewed:true,monitor:true,knownAdults:true});
 await ok('/api/dm/preference','u1','POST',{enabled:true,reviewed:true});
 assert.equal((await request('/api/dm/'+b.profile.id,'u1')).status,404);
+assert.equal((await request('/api/dm/'+b.profile.id+'/typing','u1','POST',{active:true})).status,404);
 await ok('/api/dm/preference','u2','POST',{enabled:true,reviewed:true});
 assert.equal((await ok('/api/dm','u1')).peers[0].id,b.profile.id);
+await ok('/api/dm/'+b.profile.id+'/typing','u1','POST',{active:true});
+const typing=await ok('/api/dm/'+a.profile.id,'u2');assert.ok(typing.typingForMs>0&&typing.typingForMs<=7000);
+assert.equal((await ok('/api/dm/'+b.profile.id,'u1')).typingForMs,0);
+const hints=env.dmSignals;
+assert.ok(hints.some(r=>r.topic==='jourstory-inbox:u2'&&r.event==='dm-refresh'&&r.private===true));
+assert.ok(hints.every(r=>Object.keys(r.payload).length===0));
+await ok('/api/dm/'+b.profile.id+'/typing','u1','POST',{active:false});
+assert.equal((await ok('/api/dm/'+a.profile.id,'u2')).typingForMs,0);
+await ok('/api/dm/'+b.profile.id+'/typing','u1','POST',{active:true});
+await env.pg.query('UPDATE dm_typing SET expires=$1 WHERE actor=$2',[Date.now()-1,a.profile.id]);
+assert.equal((await ok('/api/dm/'+a.profile.id,'u2')).typingForMs,0);
+
 assert.equal((await request('/api/dm/'+b.profile.id)).status,401);
 assert.equal((await request('/api/dm/'+b.profile.id,'u1','POST',{text:'hello'})).status,400);
 assert.equal((await request('/api/dm/'+b.profile.id,'u1','POST',{text:'https://example.test',privacyReviewed:true})).status,400);
