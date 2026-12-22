@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {makeEnv} from './postgres-test-env.mjs';
 const {pg}=await makeEnv();
-const event={user:{email:'test@example.test',app_metadata:{provider:'email'},user_metadata:{jourstory_age_confirmed:true,jourstory_terms_accepted:true,jourstory_privacy_acknowledged:true,jourstory_policy_version:'2026-12-22-private-4'}}};
+const event={user:{email:'test@example.test',app_metadata:{provider:'email'},user_metadata:{jourstory_age_confirmed:true,jourstory_terms_accepted:true,jourstory_privacy_acknowledged:true,jourstory_policy_version:'2026-12-22-safety-5'}}};
 async function check(e){return (await pg.query('SELECT public.jourstory_before_user_created($1::jsonb) AS result',[JSON.stringify(e)])).rows[0].result}
 assert.equal((await check(event)).error.http_code,403);
 await pg.exec("UPDATE jourstory.signup_control SET mode='invite'");
@@ -13,6 +13,12 @@ await pg.exec("UPDATE jourstory.signup_control SET mode='public'");
 assert.equal((await check(event)).error.http_code,403);
 await pg.exec("UPDATE jourstory.signup_control SET instant_reviewed=true,controller_reviewed_at=1,controller_review_version=policy_version");
 await pg.exec("DELETE FROM jourstory.signup_invites");
+assert.equal((await check(event)).error.http_code,403);
+await pg.exec("UPDATE jourstory.signup_control SET safety_checked_at=(extract(epoch from clock_timestamp())*1000)::bigint,instant_operated=true");
+assert.deepEqual(await check(event),{});
+await pg.exec("UPDATE jourstory.signup_control SET safety_checked_at=1");
+assert.equal((await check(event)).error.http_code,403);
+await pg.exec("UPDATE jourstory.signup_control SET safety_checked_at=(extract(epoch from clock_timestamp())*1000)::bigint");
 assert.deepEqual(await check(event),{});
 assert.equal((await check({...event,user:{...event.user,app_metadata:{provider:'google'}}})).error.http_code,400);
 assert.equal((await check({...event,user:{...event.user,user_metadata:{...event.user.user_metadata,jourstory_age_confirmed:false}}})).error.http_code,400);

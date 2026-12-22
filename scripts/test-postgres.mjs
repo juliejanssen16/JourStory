@@ -11,7 +11,7 @@ async function request(path,auth=null,method='GET',data,moreHeaders={}){
 }
 const ok=async(...args)=>{const r=await request(...args);assert.ok(r.status<300,JSON.stringify(r));return r.data};
 assert.equal((await ok('/api/me')).signedIn,false);
-const terms={ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,version:'2026-12-22-private-4'};
+const terms={ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,version:'2026-12-22-safety-5'};
 assert.equal((await request('/api/profile','u1','POST',{handle:'alice',display_name:'Alice',version:terms.version})).status,400);
 assert.equal((await request('/api/profile','u1','POST',{handle:'alice',display_name:'Alice',...terms,version:'old'})).status,409);
 assert.equal((await ok('/api/legal')).age,18);
@@ -26,8 +26,9 @@ assert.equal((await request('/api/post/'+p.id,'u2')).status,404);
 assert.equal((await ok('/api/person/'+a.profile.id,'u2')).profile.private,true);
 assert.equal((await ok('/api/explore?q=Alice','u2')).people[0].private,true);
 assert.equal((await ok('/api/explore?q=friendly','u2')).people.length,0);
+async function requestConnection(from,to,targetId){const issued=await ok('/api/connection-code',to,'POST',{action:'generate'});assert.match(issued.code,/^[a-f0-9]{32}$/);return ok('/api/follow/'+targetId,from,'POST',{active:true,code:issued.code});}
 async function connect(from,to,targetId,requesterId){
- const requestResult=await ok('/api/follow/'+targetId,from,'POST',{active:true});assert.equal(requestResult.requested,true);
+ const requestResult=await requestConnection(from,to,targetId);assert.equal(requestResult.requested,true);
  assert.ok((await ok('/api/connections',to)).incoming.some(r=>r.id===requesterId));
  await ok('/api/connection/'+requesterId,to,'POST',{action:'approve'});
 }
@@ -67,7 +68,11 @@ assert.equal((await ok('/api/person/'+b.profile.id,'u3')).profile.display_name,'
 assert.equal((await ok('/api/person/'+b.profile.id,'u3')).profile.bio,'');
 assert.equal((await ok('/api/explore?q=secret profile text','u2')).people.length,0);
 assert.equal((await request('/api/connection/'+b.profile.id,'u3','POST',{action:'approve'})).status,404);
-await ok('/api/follow/'+a.profile.id,'u3','POST',{active:true});
+const firstCode=await ok('/api/connection-code','u1','POST',{action:'generate'});
+assert.equal((await request('/api/follow/'+a.profile.id,'u3','POST',{active:true})).status,400);
+assert.equal((await ok('/api/connections','u1')).incoming.length,0);
+assert.equal((await ok('/api/follow/'+a.profile.id,'u3','POST',{active:true,code:firstCode.code})).requested,true);
+assert.equal((await ok('/api/connections','u1')).codeExpires,null);
 assert.equal((await request('/api/post/'+p.id,'u3')).status,404);
 await ok('/api/connection/'+c.profile.id,'u1','POST',{action:'approve'});
 assert.equal((await ok('/api/post/'+p.id,'u3')).post.id,p.id);
@@ -82,19 +87,27 @@ for(const path of ['/media/avatar/'+a.profile.id,'/media/'+revPost.id,'/media/st
 assert.equal((await ok('/api/person/'+a.profile.id,'u3')).profile.private,false);
 await ok('/api/post/'+revPost.id+'/save','u3','POST',{active:true});
 await ok('/api/connection/'+c.profile.id,'u1','POST',{action:'remove'});
+assert.equal((await request('/api/follow/'+a.profile.id,'u3','POST',{active:true,code:firstCode.code})).status,400);
 assert.equal((await request('/api/post/'+p.id,'u3')).status,404);
 assert.equal((await ok('/api/person/'+a.profile.id,'u3')).profile.private,true);
 assert.equal((await ok('/api/feed?mode=saved','u3')).posts.length,0);
 assert.equal((await ok('/api/stories','u3')).stories.length,0);
 for(const path of ['/media/avatar/'+a.profile.id,'/media/'+revPost.id,'/media/story/'+revStory.id])assert.equal((await request(path,'u3')).status,404);
 await ok('/api/avatar','u1','POST',{photo:null});await ok('/api/post/'+revPost.id,'u1','DELETE');await ok('/api/story/'+revStory.id,'u1','DELETE');
-await ok('/api/follow/'+a.profile.id,'u3','POST',{active:true});
+await requestConnection('u3','u1',a.profile.id);
 await ok('/api/connection/'+c.profile.id,'u1','POST',{action:'decline'});
 assert.equal((await ok('/api/connections','u3')).outgoing.length,0);
-await ok('/api/follow/'+a.profile.id,'u3','POST',{active:true});
+await requestConnection('u3','u1',a.profile.id);
 await ok('/api/follow/'+a.profile.id,'u3','POST',{active:false});
 assert.equal((await ok('/api/connections','u1')).incoming.length,0);
 
+const revoked=await ok('/api/connection-code','u1','POST',{action:'generate'});assert.ok(revoked.code);
+await ok('/api/connection-code','u1','POST',{action:'revoke'});
+assert.equal((await ok('/api/connections','u1')).codeExpires,null);
+assert.equal((await env.pg.query('SELECT count(*)::int AS n FROM connection_codes WHERE target=$1',[a.profile.id])).rows[0].n,0);
+const expired=await ok('/api/connection-code','u1','POST',{action:'generate'});assert.ok(expired.code);
+await env.pg.query('UPDATE connection_codes SET expires=$1 WHERE target=$2',[Date.now()-1,a.profile.id]);
+assert.equal((await ok('/api/connections','u1')).codeExpires,null);
 await ok('/api/account','u3','DELETE',{confirm:'DELETE'});
 const pausePost=await ok('/api/posts','u2','POST',{text:'Synthetic pause photo',photo:png,alt:'Tiny synthetic photo'});
 const beforePause=await ok('/api/export','u2');assert.equal(beforePause.account.email,'u2@example.test');
@@ -133,6 +146,17 @@ const checks={mode:'public',reviewed:true,monitoring:true,adultOnly:true,provide
 env.JOURSTORY_INSTANT_AVAILABLE=true;
 assert.equal((await request('/api/moderation/pilot-mode','u2','POST',checks)).status,404);
 assert.equal((await request('/api/moderation/pilot-mode','u1','POST',{...checks,riskReview:false})).status,400);
+assert.equal((await request('/api/moderation/pilot-mode','u1','POST',checks)).status,400);
+assert.equal((await request('/api/moderation/safety-check','u2')).status,404);
+assert.equal((await request('/api/moderation/safety-check','u1','POST',{reportsReviewed:false,inboxReviewed:true,available:true})).status,400);
+assert.equal((await ok('/api/moderation/safety-check','u1')).checkedAt,null);
+const overdueId=crypto.randomUUID();
+await env.pg.query("INSERT INTO reports(id,reporter,target_type,target_id,reason,created) VALUES($1,$2,'profile',$3,'Suspected underage account (synthetic)',$4)",[overdueId,b.profile.id,a.profile.id,Date.now()-13*3600000]);
+assert.equal((await ok('/api/moderation/safety-check','u1')).stats.overdue_priority,1);
+assert.equal((await request('/api/moderation/safety-check','u1','POST',{reportsReviewed:true,inboxReviewed:true,available:true})).status,409);
+await env.pg.query('DELETE FROM reports WHERE id=$1',[overdueId]);
+await ok('/api/moderation/safety-check','u1','POST',{reportsReviewed:true,inboxReviewed:true,available:true});
+assert.ok((await ok('/api/moderation/safety-check','u1')).validUntil>Date.now());
 await ok('/api/moderation/pilot-mode','u1','POST',checks);
 assert.equal((await ok('/api/moderation/invites','u1')).mode,'public');
 await ok('/api/moderation/community-pause','u1','POST',{active:true});
@@ -255,4 +279,4 @@ assert.equal((await ok('/api/me','u2')).suspension,null);
 assert.equal((await ok('/api/export','new-visitor')).profile,null);
 assert.equal((await ok('/api/account','new-visitor','DELETE',{confirm:'DELETE'})).authDeletionRequired,true);
 await ok('/api/account','u2','DELETE',{confirm:'DELETE'});assert.equal((await ok('/api/me','u2')).profile,null);await ok('/api/maintenance','u1','POST');assert.equal(env.objects.size,0);assert.equal((await ok('/api/feed','u1')).posts[0].likes,0);
-console.log('Verified actual PostgreSQL schema, private-by-default follows, direct media and revocation and independent backend logic; verified identity, unique usernames, per-account ownership, feeds, follows, likes, comments, bookmarks, media, activity, search, blocking, moderation, deletion, age and terms gates, private notices, appeal decisions, avatar removal 24-hour expiry, storage outage retry, old orphan removal, owner-only maintenance, and scheduled handler.');
+console.log('Verified actual PostgreSQL schema, single-use connection codes, daily safety review, private-by-default follows, direct media and revocation and independent backend logic; verified identity, unique usernames, per-account ownership, feeds, follows, likes, comments, bookmarks, media, activity, search, blocking, moderation, deletion, age and terms gates, private notices, appeal decisions, avatar removal 24-hour expiry, storage outage retry, old orphan removal, owner-only maintenance, and scheduled handler.');
