@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import worker from '../dist/server/index.js';
+import {makeEnv} from './local-env.mjs';
+const env=makeEnv();
+async function request(path,auth=null,method='GET',data,moreHeaders={}){
+ const headers={...(auth?{'oai-authenticated-user-id':auth}:{}),...(method!=='GET'?{'content-type':'application/json','x-jourstory':'1','origin':'https://jourstory.test'}:{}),...moreHeaders};
+ const res=await worker.fetch(new Request('https://jourstory.test'+path,{method,headers,body:method==='GET'?undefined:JSON.stringify(data||{})}),env,{});
+ const type=res.headers.get('content-type')||'';return {status:res.status,data:type.includes('application/json')?await res.json():await res.arrayBuffer(),type}
+}
+const ok=async(...args)=>{const r=await request(...args);assert.ok(r.status<300,JSON.stringify(r));return r.data};
+assert.deepEqual(await ok('/api/me'),{signedIn:false,profile:null});
+assert.equal((await request('/api/feed')).status,401);
+assert.equal((await request('/api/profile','u1','POST',{handle:'alice',display_name:'Alice'},{origin:'https://evil.test'})).status,403);
+const a=await ok('/api/profile','u1','POST',{handle:'alice',display_name:'Alice',bio:'A friendly developer',color:'rose'});assert.equal(a.admin,true);assert.ok(!a.profile.auth_id);
+const b=await ok('/api/profile','u2','POST',{handle:'bob',display_name:'Bob',bio:'Book lover',color:'sage'});assert.equal(b.admin,false);
+assert.equal((await request('/api/profile','u3','POST',{handle:'alice',display_name:'Other'})).status,409);
+const p=await ok('/api/posts','u1','POST',{text:'Hello JourStory!'});assert.equal((await ok('/api/feed','u2')).posts[0].body,'Hello JourStory!');
+assert.equal((await request('/api/post/'+p.id,'u2','DELETE')).status,403);
+await ok('/api/follow/'+a.profile.id,'u2','POST',{active:true});assert.equal((await ok('/api/feed?mode=following','u2')).posts.length,1);
+await ok('/api/post/'+p.id+'/like','u2','POST',{active:true});
+await ok('/api/post/'+p.id+'/save','u2','POST',{active:true});
+await ok('/api/post/'+p.id+'/comments','u2','POST',{text:'Lovely!'});
+assert.equal((await ok('/api/post/'+p.id+'/comments','u1')).comments[0].body,'Lovely!');
+const my=await ok('/api/feed','u1');assert.equal(my.posts[0].likes,1);assert.equal(my.posts[0].comments,1);assert.equal(my.posts[0].liked,0);assert.equal(my.posts[0].saved,0);
+assert.equal((await ok('/api/feed?mode=saved','u2')).posts.length,1);
+assert.equal((await ok('/api/feed?mode=saved','u1')).posts.length,0);
+assert.equal((await ok('/api/activity','u1')).notices.length,3);
+assert.equal((await ok('/api/explore?q=book','u1')).people[0].handle,'bob');
+assert.equal((await ok('/api/explore?q=Hello','u2')).posts.length,1);
+assert.equal((await request('/api/posts','u2','POST',{text:'Image',photo:'data:image/svg+xml;base64,AAAA',alt:'bad'})).status,400);
+const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZsAAAAASUVORK5CYII=';
+assert.equal((await request('/api/posts','u2','POST',{photo:png})).status,400);
+const photo=await ok('/api/posts','u2','POST',{text:'Photo',photo:png,alt:'Tiny test image'});
+assert.equal((await request('/media/'+photo.id,'u1')).type,'image/png');
+assert.equal((await request('/media/'+photo.id)).status,401);
+await ok('/api/report','u1','POST',{type:'post',target:photo.id,reason:'Test report'});
+assert.equal((await request('/api/moderation','u2')).status,404);
+const reports=(await ok('/api/moderation','u1')).reports;assert.equal(reports.length,1);
+await ok('/api/moderation/'+reports[0].id,'u1','POST',{action:'hide'});
+assert.equal((await request('/media/'+photo.id,'u1')).status,404);
+await ok('/api/block/'+b.profile.id,'u1','POST',{active:true});assert.equal((await ok('/api/feed','u2')).posts.length,0);assert.equal((await request('/api/person/'+b.profile.id,'u1')).status,404);
+await ok('/api/block/'+b.profile.id,'u1','POST',{active:false});assert.equal((await ok('/api/feed','u2')).posts.length,1);
+await ok('/api/account','u2','DELETE',{confirm:'DELETE'});assert.equal((await ok('/api/me','u2')).profile,null);assert.equal(env.objects.size,0);assert.equal((await ok('/api/feed','u1')).posts[0].likes,0);
+console.log('Verified identity, unique usernames, per-account ownership, feeds, follows, likes, comments, bookmarks, media, activity, search, blocking, moderation and deletion.');

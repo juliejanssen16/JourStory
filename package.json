@@ -1,0 +1,11 @@
+{
+  "name": "jourstory",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bash scripts/build.sh",
+    "validate": "node scripts/validate-artifact.mjs",
+    "dev": "node scripts/preview.mjs",
+    "test": "bash scripts/build.sh && node scripts/test.mjs"
+  }
+}
