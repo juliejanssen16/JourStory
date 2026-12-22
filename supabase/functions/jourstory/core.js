@@ -3,7 +3,7 @@ const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:
 const err=(message,status=400)=>json({error:message},status);
 const now=()=>Date.now(), uid=()=>crypto.randomUUID();
 const colors=['rose','lavender','peach','sage','blue','plum'];
-const TERMS_VERSION='2026-12-22-supabase-1';
+const TERMS_VERSION='2026-12-22-email-2';
 const DAY=86400000;
 const accepted=p=>!!p&&p.age_confirmed===1&&p.accepted_version===TERMS_VERSION;
 const first=(db,s,...a)=>db.prepare(s).bind(...a).first();

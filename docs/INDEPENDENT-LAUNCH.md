@@ -11,3 +11,8 @@
 - Review the provider contracts, data-processing terms, subprocessors, international transfers, retention/backup restoration and free-tier limits. Primary database region is not a guarantee of EU-only processing.
 - Confirm the 18+ age restriction, operator identity and contact information, moderation, reporting, notice/appeal handling, privacy/cookie information, security and breach-response procedures with qualified Dutch/EU privacy advice. The policy templates are a starting point, not legal certification.
 - Do not automatically import any account or profile from the earlier private beta. Users can choose to create fresh accounts when registration is ready.
+
+## Email provider
+- Brevo Free handles only transactional security emails from the verified `no-reply@notify.jourstory.nl` sender. Keep the 300/day limit; no paid upgrade.
+- OTP-only templates use Supabase's `{{ .Token }}` variable (no clickable verification links) for signup and password recovery. Personal engagement tracking is anonymized; previews are disabled and logs expire in one month. Verify processor contracts and cross-border details before opening registration.
+- Keep the dedicated SMTP credential exclusively in Supabase's encrypted SMTP settings. It expires on 22 December 2027 or after 90 days of inactivity; rotate before expiry as required.

@@ -7,16 +7,21 @@ function authDialog(mode='signin'){
  (reset?'':'<div class="field"><label for="auth-password">Password</label><input id="auth-password" name="password" type="password" required '+(signup?'minlength="15" autocomplete="new-password"':'autocomplete="current-password"')+' maxlength="128">'+(signup?'<small>Use at least 15 characters, preferably a unique passphrase.</small>':'')+'</div>')+
  (signup?'<label class="legal-check"><input type="checkbox" name="age" required> I am at least 18 years old.</label>':'')+
  '<p class="error-text" role="alert"></p><button class="primary auth-submit" type="submit">'+title+'</button></form><div class="dialog-actions">'+
- (reset||signup?'<button class="text-button" data-auth-action="signin">Back to sign in</button>':'<button class="text-button" data-auth-action="reset">Forgot password?</button>')+
+ (reset||signup?'<button class="text-button" data-auth-action="signin">Back to sign in</button>':'<button class="text-button" data-auth-action="reset">Forgot password?</button><button class="text-button" data-auth-action="verify">Verify email with a code</button>')+
  (config.registrationOpen&&config.emailRegistration&&!signup&&!reset?'<button class="text-button" data-auth-action="signup">Create an account</button>':'')+'</div>'+
  (!config.registrationOpen?'<p class="fineprint">New account registration is currently paused.</p>':''));
  bindAuthForm(document.querySelector('#jourstory-auth-form'));
+}
+function verificationDialog(email='',purpose='signup'){
+ const reset=purpose==='reset';
+ dialog(reset?'Verify your password reset':'Verify your email address','<p>'+(reset?'If this email has an account, we sent a verification code.':'Enter the verification code from your JourStory email.')+' Check your spam folder if needed. Never share this code with anyone.</p><form id="jourstory-code-form" data-mode="'+(reset?'reset':'signup')+'"><div class="field"><label for="verification-email">Email address</label><input id="verification-email" name="email" type="email" required autocomplete="email" value="'+e(email)+'"></div><div class="field"><label for="verification-code">Email code</label><input id="verification-code" name="code" inputmode="numeric" pattern="[0-9]{6,8}" minlength="6" maxlength="8" autocomplete="one-time-code" required placeholder="Enter your code"></div><p class="error-text" role="alert"></p><button class="primary" type="submit">Verify code</button><button class="text-button" type="button" data-auth-action="resend-code">Send a fresh code</button></form><div class="dialog-actions"><button class="text-button" data-auth-action="signin">Back to sign in</button></div>');
+ bindAuthForm(document.querySelector('#jourstory-code-form'));
 }
 function recoveryDialog(){dialog('Choose a new password','<form id="jourstory-recovery-form"><div class="field"><label for="new-password">New password</label><input id="new-password" name="password" type="password" minlength="15" maxlength="128" required autocomplete="new-password"></div><p class="error-text" role="alert"></p><button class="primary" type="submit">Update password</button></form>');bindAuthForm(document.querySelector('#jourstory-recovery-form'))}
 window.addEventListener('jourstory-recovery',()=>recoveryDialog());
 document.addEventListener('click',async ev=>{
  const b=ev.target.closest('[data-auth-action]');if(!b)return;ev.preventDefault();ev.stopImmediatePropagation();
- try{if(b.dataset.authAction==='signout')await JSAuth.signOut();else if(b.dataset.authAction==='google')await JSAuth.google();else authDialog(b.dataset.authAction)}catch(error){toast(error.message)}
+ try{if(b.dataset.authAction==='signout')await JSAuth.signOut();else if(b.dataset.authAction==='google')await JSAuth.google();else if(b.dataset.authAction==='verify')verificationDialog();else if(b.dataset.authAction==='resend-code'){const form=b.closest('form'),email=form.querySelector('[name=email]').value.trim();if(!form.querySelector('[name=email]').reportValidity())return;b.disabled=true;try{if(form.dataset.mode==='reset')await JSAuth.reset(email);else await JSAuth.resendCode(email);toast('If the address is eligible, a new code is on its way.')}finally{b.disabled=false;}}else authDialog(b.dataset.authAction)}catch(error){toast(error.message)}
 });
 // Bind directly to each rendered form, rather than relying on a global delegated
 // submission listener shared with all unrelated social and consent forms.
@@ -32,9 +37,10 @@ function bindAuthForm(form){
   button.textContent='Please wait…';errorBox.textContent='';
   try{
    let message;
-   if(form.id==='jourstory-recovery-form')message=await JSAuth.changePassword(password);
-   else if(form.dataset.mode==='signup')message=await JSAuth.signUp(email,password);
-   else if(form.dataset.mode==='reset')message=await JSAuth.reset(email);
+   if(form.id==='jourstory-recovery-form'){message=await JSAuth.changePassword(password);dismiss();toast(message);await init();return;}
+   else if(form.id==='jourstory-code-form'){await JSAuth.verifyCode(email,form.querySelector('[name=code]').value,form.dataset.mode);if(form.dataset.mode==='reset'){recoveryDialog();return;}dismiss();toast('Email verified.');await init();return;}
+   else if(form.dataset.mode==='signup'){if(await JSAuth.signUp(email,password)){dismiss();await init();return;}verificationDialog(email,'signup');return;}
+   else if(form.dataset.mode==='reset'){await JSAuth.reset(email);verificationDialog(email,'reset');return;}
    else{await JSAuth.signIn(email,password);dismiss();toast('Signed in.');await init();return;}
    if(message){dismiss();toast(message)}
   }catch(error){errorBox.textContent=error?.message||'Sign-in failed. Please try again.'}

@@ -26,9 +26,11 @@ let queued=false;const observer=new MutationObserver(()=>{if(queued)return;queue
 function clearMedia(){for(const [img,job] of activeImages){job.abort.abort();if(job.url)URL.revokeObjectURL(job.url);img.removeAttribute('src')}activeImages.clear()}
 window.JSAuth={api,ready,media,refreshPrivateMedia,config:()=>config,recovering:()=>recovering,clearMedia,
  async signIn(email,password){const {data,error}=await auth.auth.signInWithPassword({email,password});providerError(error);if(!data?.session)throw Error('No sign-in session was returned. Please try again.');return true;},
- async signUp(email,password){if(!config.registrationOpen||!config.emailRegistration)throw Error('Email registration is not available yet.');const {data,error}=await auth.auth.signUp({email,password,options:{emailRedirectTo:currentUrl()}});providerError(error);if(data.session)location.href=currentUrl();return 'Check your email to confirm your new account.'},
+ async signUp(email,password){if(!config.registrationOpen||!config.emailRegistration)throw Error('Email registration is not available yet.');const {data,error}=await auth.auth.signUp({email,password,options:{emailRedirectTo:currentUrl()}});providerError(error);return !!data.session},
  async google(){if(!config.googleReady)throw Error('Google sign-in is not ready yet.');const {error}=await auth.auth.signInWithOAuth({provider:'google',options:{redirectTo:currentUrl()}});providerError(error)},
- async reset(email){const {error}=await auth.auth.resetPasswordForEmail(email,{redirectTo:currentUrl()});if(error&&error.status===429)throw Error('Please wait before trying again.');return 'If the address belongs to an account, password reset instructions will be sent.'},
+ async reset(email){const {error}=await auth.auth.resetPasswordForEmail(email,{redirectTo:currentUrl()});if(error&&error.status===429)throw Error('Please wait before trying again.');if(error&&error.status>=500)throw Error('Email delivery is temporarily unavailable. Please try again later.');return true;},
+ async verifyCode(email,token,purpose){const {data,error}=await auth.auth.verifyOtp({email,token,type:purpose==='reset'?'recovery':'email'});providerError(error);if(!data?.session)throw Error('Verification did not return a session. Please try again.');if(purpose==='reset')recovering=true;return true;},
+ async resendCode(email){const {error}=await auth.auth.resend({type:'signup',email});providerError(error);return true;},
  async changePassword(password){const {error}=await auth.auth.updateUser({password});providerError(error);recovering=false;return 'Your password has been updated.'},
  async signOut(){clearMedia();await auth.auth.signOut({scope:'local'});location.href=currentUrl()}
 };
