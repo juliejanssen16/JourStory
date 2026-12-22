@@ -42,6 +42,38 @@ async function profileFor(db,viewer,p){
  if(!approved)return {id:p.id,handle:p.handle,display_name:discovery?p.display_name:p.handle,bio:discovery?p.bio:'',color:discovery?p.color:'rose',has_avatar:discovery&&!!p.has_avatar,following:false,requested,private:true,discoverable:discovery,gradient:discovery?gradientArray(p.profile_gradient):[],has_banner:false,banner_alt:''};
  const {profile_gradient,...data}=p;return {...data,gradient:gradientArray(profile_gradient),following:viewer!==p.id,requested:false,private:false,discoverable:discovery};
 }
+const REL_VERSION='2026-12-23-relationship-1';
+const relLabels={partner:['partner'],fiance:['fiance','fiancee'],spouse:['husband','wife','spouse']};
+const relStatuses=['hidden','single','relationship','engaged','married'];
+const relKindStatus={partner:'relationship',fiance:'engaged',spouse:'married'};
+async function relationshipGate(db,env){
+ const g=await first(db,'SELECT r.enabled,r.reviewed_at,r.review_version,c.mode,c.instant_operated,c.community_paused FROM relationship_control r CROSS JOIN signup_control c WHERE r.slot=1 AND c.slot=1');
+ return !!g?.enabled&&!!g.reviewed_at&&g.review_version===REL_VERSION&&g.mode!=='public'&&!g.instant_operated&&!g.community_paused&&!env.JOURSTORY_COMMUNITY_PAUSED;
+}
+async function relationLock(db){await first(db,'SELECT pg_advisory_xact_lock(4921290003)')}
+async function relationshipPeer(db,a,b){
+ return !!await first(db,'SELECT 1 WHERE approved_viewer(?,?) AND approved_viewer(?,?) AND EXISTS(SELECT 1 FROM profiles p JOIN relationship_preferences r ON r.profile_id=p.id WHERE p.id=? AND p.age_confirmed=1 AND p.accepted_version=? AND r.consent_version=?)',a,b,b,a,b,TERMS_VERSION,REL_VERSION);
+}
+async function ownRelationship(db,id){
+ const pref=await first(db,'SELECT status,receive_requests,consent_version,consent_at FROM relationship_preferences WHERE profile_id=?',id);
+ const link=await first(db,'SELECT id,requester,recipient,kind,requester_label,proposed_recipient_label,recipient_label,created,expires,accepted_at,request_consent_version,accept_consent_version FROM relationship_links WHERE (requester=? OR recipient=?) AND (accepted_at IS NOT NULL OR expires>?)',id,id,now());
+ return {preference:pref||null,link:link||null};
+}
+async function relationshipFor(db,env,viewer,target){
+ if(!await relationshipGate(db,env)||!await first(db,'SELECT 1 WHERE approved_viewer(?,?) AND EXISTS(SELECT 1 FROM profiles p WHERE p.id=? AND p.age_confirmed=1 AND p.accepted_version=?)',viewer,target,target,TERMS_VERSION))return null;
+ const {preference,link}=await ownRelationship(db,target);if(!preference||preference.consent_version!==REL_VERSION)return null;
+ const ownStatus=preference.status==='hidden'?null:preference.status;
+ if(link?.accepted_at&&link.request_consent_version===REL_VERSION&&link.accept_consent_version===REL_VERSION){
+  const peer=link.requester===target?link.recipient:link.requester;
+  // The actual relationship is shown only to the pair and approved followers of BOTH.
+  if(await relationshipPeer(db,target,peer)&&(viewer===target||viewer===peer||!!await first(db,'SELECT 1 WHERE approved_viewer(?,?)',viewer,peer))){
+   const p=await first(db,'SELECT id,handle,display_name FROM profiles WHERE id=?',peer);
+   if(p)return {status:relKindStatus[link.kind],partner:p,label:link.requester===target?link.requester_label:link.recipient_label};
+  }
+  return null;
+ }
+ return ownStatus?{status:ownStatus,partner:null}:null;
+}
 async function body(req){
  if(!req.headers.get('content-type')?.includes('application/json'))throw Object.assign(new Error('Use JSON.'),{status:415});
  if(Number(req.headers.get('content-length')||0)>2600000)throw Object.assign(new Error('Image or request is too large.'),{status:413});
@@ -192,6 +224,7 @@ async function pruneExpired(env,full=false){
  let removed=0;
  for(const story of expired)removed+=(await run(db,'DELETE FROM stories WHERE id=? AND expires<=?',story.id,now())).meta?.changes||0;
  await run(db,'DELETE FROM dm_typing WHERE expires<=?',now());
+ await run(db,'DELETE FROM relationship_links WHERE accepted_at IS NULL AND expires<=?',now());
  await run(db,'DELETE FROM direct_messages WHERE expires<=?',now());
  await run(db,'DELETE FROM dm_report_evidence WHERE expires<=?',now());
  const n=await run(db,"DELETE FROM legal_notices WHERE status IN ('dismissed','actioned') AND GREATEST(reviewed,COALESCE(receipt_sent_at,0),COALESCE(decision_sent_at,0))<? AND (email='' OR (receipt_sent_at IS NOT NULL AND decision_sent_at IS NOT NULL))",now()-180*DAY);
@@ -266,6 +299,10 @@ export async function handler(request,env,identity=null){
  const admin=!!await first(db,'SELECT 1 AS yes FROM site_admin WHERE slot=1 AND auth_id=?',auth);
  if(path==='/api/me'&&method==='GET')return json({signedIn:true,profile:publicProfile(me),admin,registrationOpen:signupOpen(env)||admin,termsRequired:!accepted(me),termsVersion:TERMS_VERSION,suspension,privacyPaused:!!me?.privacy_paused_at,communityPaused:!!env.JOURSTORY_COMMUNITY_PAUSED&&!admin});
  if(method!=='GET'&&!isTrustedWrite(request,env))return err('That action must come from JourStory.',403);
+ if(path==='/api/relationships/withdraw'&&method==='POST'){
+  if(!me)return err('No profile available.',404);
+  await relationLock(db);await run(db,'DELETE FROM relationship_preferences WHERE profile_id=?',me.id);return json({ok:true});
+ }
  if(env.JOURSTORY_COMMUNITY_PAUSED&&!admin&&!['/api/export','/api/account','/api/safety','/api/privacy-pause','/api/accept'].includes(path)&&!path.startsWith('/api/appeal/')&&!path.startsWith('/media/export/'))return err('The community is temporarily paused. Your privacy rights remain available.',503);
  if(!me&&path==='/api/account'&&method==='DELETE'){const d=await body(request);if(d.confirm!=='DELETE')return err('Type DELETE to confirm.');await run(db,'DELETE FROM site_admin WHERE auth_id=?',auth);return json({ok:true,authDeletionRequired:true});}
  if(!me&&path==='/api/export'&&method==='GET')return json({exported:new Date().toISOString(),accountConfirmed:true,account:{email:identity.email,auth_id:identity.id,emailVerified:identity.emailConfirmed},profile:null,note:'No JourStory profile has been created. Contact jourhelp@icloud.com for other account data.'});
@@ -299,7 +336,7 @@ export async function handler(request,env,identity=null){
   const profile={...publicProfile(me),accepted_version:me.accepted_version,accepted_at:me.accepted_at,age_confirmed:!!me.age_confirmed,privacy_paused_at:me.privacy_paused_at||null,avatar:me.avatar_key?'/media/export/avatar/'+id:null,banner:me.banner_key?'/media/export/banner/'+id:null,dm_enabled:!!me.dm_enabled};
   const posts=await rows(db,'SELECT p.id,p.body,p.alt,p.created,p.hidden,p.audience,(p.image_key IS NOT NULL) AS has_image,ARRAY(SELECT m.recipient FROM post_audience_members m WHERE m.post=p.id ORDER BY m.recipient) AS selected_recipients FROM posts p WHERE p.author=?',id);
   const stories=await rows(db,'SELECT id,body,alt,created,expires,hidden,(image_key IS NOT NULL) AS has_image FROM stories WHERE author=? AND expires>?',id,now());
-  return json({exported:new Date().toISOString(),account:{email:identity.email,auth_id:identity.id,emailVerified:identity.emailConfirmed},profile,posts:posts.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/post/'+p.id:null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,parent_id,reply_depth,body,created,hidden FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),commentReactions:await rows(db,'SELECT comment,emoji,created FROM comment_reactions WHERE actor=?',id),directMessages:await rows(db,'SELECT id,author,recipient,body,created,expires,seen FROM direct_messages WHERE (author=? OR recipient=?) AND expires>? AND (hidden=0 OR author=?)',id,id,now(),id),directMessageReactions:await rows(db,'SELECT r.message,r.emoji,r.created FROM dm_reactions r JOIN direct_messages m ON m.id=r.message WHERE r.actor=? AND m.expires>?',id,now()),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),followers:await rows(db,'SELECT actor,created FROM following WHERE target=?',id),followRequests:await rows(db,'SELECT actor,target,created FROM follow_requests WHERE actor=? OR target=?',id,id),connectionCode:await first(db,'SELECT created,expires FROM connection_codes WHERE target=? AND expires>?',id,now()),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,kind,name,email,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account and are restricted to your own media. Expired and hidden media are not available through these links; use the privacy contact if you need other retained information.'});
+  return json({exported:new Date().toISOString(),account:{email:identity.email,auth_id:identity.id,emailVerified:identity.emailConfirmed},profile,relationship:await ownRelationship(db,id),posts:posts.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/post/'+p.id:null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,parent_id,reply_depth,body,created,hidden FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),commentReactions:await rows(db,'SELECT comment,emoji,created FROM comment_reactions WHERE actor=?',id),directMessages:await rows(db,'SELECT id,author,recipient,body,created,expires,seen FROM direct_messages WHERE (author=? OR recipient=?) AND expires>? AND (hidden=0 OR author=?)',id,id,now(),id),directMessageReactions:await rows(db,'SELECT r.message,r.emoji,r.created FROM dm_reactions r JOIN direct_messages m ON m.id=r.message WHERE r.actor=? AND m.expires>?',id,now()),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),followers:await rows(db,'SELECT actor,created FROM following WHERE target=?',id),followRequests:await rows(db,'SELECT actor,target,created FROM follow_requests WHERE actor=? OR target=?',id,id),connectionCode:await first(db,'SELECT created,expires FROM connection_codes WHERE target=? AND expires>?',id,now()),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,kind,name,email,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account and are restricted to your own media. Expired and hidden media are not available through these links; use the privacy contact if you need other retained information.'});
  }
  if(path.startsWith('/media/export/')&&method==='GET'){const m=path.match(/^\/media\/export\/(avatar|banner|post|story)\/([a-f0-9-]{36})$/);if(!m||!env.BUCKET)return err('Not found.',404);let key;if(m[1]==='avatar'&&m[2]===id)key=me.avatar_key;else if(m[1]==='banner'&&m[2]===id)key=me.banner_key;else if(m[1]==='post')key=(await first(db,'SELECT image_key FROM posts WHERE id=? AND author=? AND hidden=0',m[2],id))?.image_key;else if(m[1]==='story')key=(await first(db,'SELECT image_key FROM stories WHERE id=? AND author=? AND hidden=0 AND expires>?',m[2],id,now()))?.image_key;if(!key)return err('Not found.',404);const o=await env.BUCKET.get(key);if(!o)return err('Not found.',404);return new Response(o.body,{headers:{...headers,'content-type':o.httpMetadata?.contentType||'image/jpeg','cache-control':'private, no-store','content-disposition':'attachment'}});}
  if(!['/api/account','/api/safety'].includes(path)&&!path.startsWith('/api/appeal/')&&!accepted(me)){
@@ -404,7 +441,56 @@ export async function handler(request,env,identity=null){
   const profile=await first(db,'SELECT id,handle,display_name,bio,color,created,profile_gradient,(banner_key IS NOT NULL) AS has_banner,banner_alt,(avatar_key IS NOT NULL) AS has_avatar,(SELECT count(*) FROM following f WHERE f.target=u.id AND member_visible(u.id,f.actor)) AS followers,(SELECT count(*) FROM following f WHERE f.actor=u.id AND member_visible(u.id,f.target)) AS following_count FROM profiles u WHERE id=?',target);
   if(!profile)return err('Profile not found.',404);
   const safe=await profileFor(db,id,profile);
-  return json({profile:safe,posts:await postRows(db,id,'AND p.author=?',[target])});
+  return json({profile:safe,relationship:await relationshipFor(db,env,id,target),posts:await postRows(db,id,'AND p.author=?',[target])});
+ }
+ if(path==='/api/relationships'&&method==='GET'){
+  const available=await relationshipGate(db,env),own=await ownRelationship(db,id);
+  const candidates=available&&own.preference?.consent_version===REL_VERSION&&!own.link?await rows(db,`SELECT p.id,p.handle,p.display_name FROM profiles p JOIN relationship_preferences r ON r.profile_id=p.id
+   WHERE p.id<>? AND r.receive_requests AND r.consent_version=? AND p.age_confirmed=1 AND p.accepted_version=? AND approved_viewer(?,p.id) AND approved_viewer(p.id,?) AND NOT EXISTS(SELECT 1 FROM relationship_links l WHERE (l.requester=p.id OR l.recipient=p.id) AND (l.accepted_at IS NOT NULL OR l.expires>?)) ORDER BY p.handle`,id,REL_VERSION,TERMS_VERSION,id,id,now()):[];
+  let link=null;if(available&&own.link){const peer=own.link.requester===id?own.link.recipient:own.link.requester;if(await relationshipPeer(db,id,peer)){const p=await first(db,'SELECT id,handle,display_name FROM profiles WHERE id=?',peer);if(p)link={...own.link,peer:p,incoming:own.link.recipient===id};}}
+  return json({available,version:REL_VERSION,preference:own.preference,link,candidates,hiddenLink:!!own.link&&!link,admin});
+ }
+ if(path==='/api/relationships/owner'&&method==='POST'&&admin){
+  const d=await body(request);if(typeof d.active!=='boolean')return err('Choose a setting.');
+  await relationLock(db);
+  if(!d.active){await run(db,'UPDATE relationship_control SET enabled=false WHERE slot=1');await run(db,'DELETE FROM relationship_preferences');return json({ok:true});}
+  if(d.reviewed!==true||d.monitoring!==true||d.providers!==true||!await discoveryOpen(db))return err('The owner must review the relationship privacy assessment, verify provider safeguards and confirm monitoring.');
+  await run(db,'UPDATE relationship_control SET enabled=true,reviewed_at=?,review_version=? WHERE slot=1',now(),REL_VERSION);return json({ok:true});
+ }
+ if(path==='/api/relationships'&&method==='POST'){
+  const d=await body(request);await relationLock(db);
+  if(d.action==='unlink'){await run(db,'DELETE FROM relationship_links WHERE requester=? OR recipient=?',id,id);return json({ok:true});}
+  if(!await relationshipGate(db,env))return err('Relationship profiles are not available in the current beta.',403);
+  if(d.action==='preferences'){
+   if(d.explicitConsent!==true||d.version!==REL_VERSION||!relStatuses.includes(d.status)||typeof d.receiveRequests!=='boolean')return err('Review the relationship privacy notice and choose your preferences.');
+   await run(db,'INSERT INTO relationship_preferences(profile_id,status,receive_requests,consent_version,consent_at) VALUES(?,?,?,?,?) ON CONFLICT(profile_id) DO UPDATE SET status=excluded.status,receive_requests=excluded.receive_requests,consent_version=excluded.consent_version,consent_at=excluded.consent_at',id,d.status,d.receiveRequests,REL_VERSION,now());
+   if(!d.receiveRequests)await run(db,'DELETE FROM relationship_links WHERE recipient=? AND accepted_at IS NULL',id);
+   return json({ok:true});
+  }
+  const own=await ownRelationship(db,id);
+  if(own.preference?.consent_version!==REL_VERSION)return err('Enable the optional relationship feature first.',403);
+  if(d.action==='request'){
+   if(d.explicitConsent!==true||d.version!==REL_VERSION||!validId(d.peer)||d.peer===id||!Object.hasOwn(relLabels,d.kind)||(!relLabels[d.kind].includes(d.label)||!relLabels[d.kind].includes(d.myLabel)))return err('Choose an eligible mutual follower and both relationship labels, then confirm.');
+   if(await limited(db,id,'relationship-request',3,DAY))return err('Limit reached. Please respect others’ boundaries and try another day.',429);
+   await lockPair(db,id,d.peer);
+   await run(db,'DELETE FROM relationship_links WHERE accepted_at IS NULL AND expires<=?',now());
+   const peer=await first(db,'SELECT receive_requests FROM relationship_preferences WHERE profile_id=? AND consent_version=?',d.peer,REL_VERSION);
+   if(!peer?.receive_requests||!await relationshipPeer(db,id,d.peer))return err('This member is not accepting relationship requests.',404);
+   if(await first(db,'SELECT 1 FROM relationship_links WHERE requester IN (?,?) OR recipient IN (?,?)',id,d.peer,id,d.peer))return err('One of these accounts already has a relationship or pending request.',409);
+   await run(db,'INSERT INTO relationship_links(id,requester,recipient,kind,requester_label,proposed_recipient_label,created,expires,request_consent_version) VALUES(?,?,?,?,?,?,?,?,?)',uid(),id,d.peer,d.kind,d.label,d.myLabel,now(),now()+7*DAY,REL_VERSION);
+   return json({ok:true},201);
+  }
+  if(d.action==='accept'||d.action==='decline'){
+   const link=own.link;
+   if(!link||link.recipient!==id||link.id!==d.id||link.accepted_at)return err('This request is no longer available.',404);
+   if(d.action==='decline'){await run(db,'DELETE FROM relationship_links WHERE id=?',link.id);return json({ok:true});}
+   if(d.explicitConsent!==true||d.version!==REL_VERSION||d.label!==link.proposed_recipient_label)return err('Choose your label and explicitly agree to display the relationship.');
+   await lockPair(db,id,link.requester);
+   if(!own.preference.receive_requests||!await relationshipPeer(db,id,link.requester)||link.request_consent_version!==REL_VERSION)return err('This member or request is no longer available.',404);
+   const r=await run(db,'UPDATE relationship_links SET recipient_label=?,accepted_at=?,accept_consent_version=? WHERE id=? AND accepted_at IS NULL AND expires>?',d.label,now(),REL_VERSION,link.id,now());
+   if(!r.meta?.changes)return err('The request expired or was withdrawn.',404);return json({ok:true});
+  }
+  return err('Choose a relationship action.');
  }
  if(path==='/api/post-audience'&&method==='GET'){
   const followers=await rows(db,'SELECT p.id,p.handle FROM following f JOIN profiles p ON p.id=f.actor WHERE f.target=? AND member_visible(?,p.id) AND p.age_confirmed=1 AND p.accepted_version=? ORDER BY p.handle',id,id,TERMS_VERSION);

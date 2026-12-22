@@ -1,0 +1,16 @@
+import vm from 'node:vm';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+let response={available:false,admin:true,version:'test'};
+const context={document:{querySelector(){return{}},addEventListener(){}},window:{},JSAuth:{api:async()=>response}};
+vm.createContext(context);vm.runInContext(fs.readFileSync('web/client.js','utf8').replace(/\ninit\(\);\s*$/,''),context);
+let title='',html='';context.dialog=(t,h)=>{title=t;html=h};
+await context.relationshipDialog();assert.match(html,/awaiting the owner/);assert.match(html,/Owner feature review/);assert.ok(!html.includes('relationship-preference-form'));
+response={available:true,admin:false,version:'test',preference:{status:'hidden',receive_requests:true},link:null,candidates:[{id:'one',handle:'friend',display_name:'<Friend>'}]};
+await context.relationshipDialog();assert.match(html,/relationship-request-form/);assert.match(html,/&lt;Friend&gt;/);assert.match(html,/explicitConsent/);assert.match(html,/Your label on their profile/);
+response.link={id:'link',incoming:true,kind:'spouse',requester_label:'wife',proposed_recipient_label:'husband',peer:{handle:'friend'}};
+await context.relationshipDialog();assert.match(html,/relationship-accept-form/);assert.match(html,/data-label="husband"/);assert.match(html,/show you as their Wife/);assert.match(html,/themselves as your Husband/);
+assert.match(context.relationshipCard({status:'engaged',partner:{id:'friend',handle:'friend'},label:'fiance'},false),/Fiancé · @friend/);
+assert.equal(context.relationshipCard(null,false),'');
+assert.match(context.relationshipCard(null,true),/relationship-open/);
+console.log('Verified disabled owner gate, explicit consent forms, escaped candidate names, reciprocal label display, and optional profile badge.');
