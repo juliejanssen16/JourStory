@@ -35,6 +35,7 @@ Deno.serve(async(request:Request)=>{
  const path=original.pathname.replace(/^\/(?:functions\/v1\/)?jourstory(?=\/|$)/,"")||"/";
  if(request.method==="OPTIONS")return origins.includes(origin)?new Response(null,{status:204,headers:cors(origin)}):out(origin,403,{error:"Origin not allowed."});
  if(origin&&!origins.includes(origin))return out(origin,403,{error:"Origin not allowed."});
+ if(Number(request.headers.get("content-length")||"0")>2600000)return out(origin,413,{error:"Image or request is too large."});
  let cron=false;
  if(path==="/api/maintenance-job"&&request.method==="POST"&&!origin){
   const supplied=request.headers.get("x-jourstory-cron")||"";
@@ -64,5 +65,5 @@ Deno.serve(async(request:Request)=>{
   }
   const headers=new Headers(result.headers);for(const [k,v] of Object.entries(cors(origin)))headers.set(k,v);
   return new Response(result.body,{status:result.status,headers});
- }catch(e){console.error("JourStory request failed", e?.code==="23505"?"duplicate":"backend");return out(origin,e?.code==="23505"?409:500,{error:e?.code==="23505"?"That username is already taken.":"Something went wrong. Please try again."})}
+ }catch(e){const status=[400,413,415,507].includes(e?.status)?e.status:e?.code==="23505"?409:500;console.error("JourStory request failed",status);return out(origin,status,{error:[400,413,415,507].includes(status)?e.message:status===409?"That username is already taken.":"Something went wrong. Please try again."})}
 });

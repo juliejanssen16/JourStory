@@ -12,11 +12,12 @@ const run=(db,s,...a)=>db.prepare(s).bind(...a).run();
 const publicProfile=p=>p&&({id:p.id,handle:p.handle,display_name:p.display_name,bio:p.bio,color:p.color,created:p.created,has_avatar:!!p.avatar_key});
 const safeText=(v,max)=>typeof v==='string'&&v.trim().length<=max?v.trim():null;
 const validId=s=>typeof s==='string'&&/^[a-f0-9-]{36}$/.test(s);
-const allowed=(alias='p')=>`NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.actor=? AND b.target=${alias}.author) OR (b.target=? AND b.actor=${alias}.author))`;
+const allowed=(alias='p')=>`NOT EXISTS (SELECT 1 FROM member_suspensions ms WHERE ms.profile_id=${alias}.author) AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.actor=? AND b.target=${alias}.author) OR (b.target=? AND b.actor=${alias}.author))`;
 async function body(req){
  if(!req.headers.get('content-type')?.includes('application/json'))throw Object.assign(new Error('Use JSON.'),{status:415});
  if(Number(req.headers.get('content-length')||0)>2600000)throw Object.assign(new Error('Image or request is too large.'),{status:413});
- const raw=await req.text();if(raw.length>2600000)throw Object.assign(new Error('Image or request is too large.'),{status:413});
+ const reader=req.body?.getReader(),decoder=new TextDecoder();let raw='',size=0;
+ if(reader){try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>2600000){await reader.cancel();throw Object.assign(new Error('Image or request is too large.'),{status:413});}raw+=decoder.decode(value,{stream:true});}raw+=decoder.decode();}finally{reader.releaseLock();}}
  try{const data=JSON.parse(raw);if(!data||typeof data!=='object'||Array.isArray(data))throw new Error();return data}catch{throw Object.assign(new Error('Invalid request.'),{status:400})}
 }
 function isTrustedWrite(req,env){return req.headers.get('x-jourstory')==='1'&&env.ALLOWED_ORIGINS.includes(req.headers.get('origin')||'')}
@@ -24,7 +25,7 @@ async function canSee(db,me,id){
  return first(db,`SELECT p.* FROM posts p WHERE p.id=? AND p.hidden=0 AND ${allowed()}`,id,me,me);
 }
 async function unavailable(db,a,b){
- return !!await first(db,'SELECT 1 AS blocked FROM blocks WHERE (actor=? AND target=?) OR (actor=? AND target=?) LIMIT 1',a,b,b,a);
+ return !!await first(db,'SELECT 1 AS blocked FROM blocks WHERE (actor=? AND target=?) OR (actor=? AND target=?) UNION ALL SELECT 1 FROM member_suspensions WHERE profile_id=? LIMIT 1',a,b,b,a,b);
 }
 async function postRows(db,me,where='',args=[],offset=0){
  return rows(db,`SELECT p.id,p.author,p.body,p.alt,p.created,CASE WHEN p.image_key IS NULL THEN 0 ELSE 1 END AS has_image,
@@ -128,7 +129,7 @@ async function pruneExpired(env,full=false){
  const expired=await rows(db,'SELECT id FROM stories WHERE expires<=? ORDER BY expires LIMIT 100',now());
  let removed=0;
  for(const story of expired)removed+=(await run(db,'DELETE FROM stories WHERE id=? AND expires<=?',story.id,now())).meta?.changes||0;
- const n=await run(db,"DELETE FROM legal_notices WHERE status<>'open' AND reviewed<?",now()-180*DAY);
+ const n=await run(db,"DELETE FROM legal_notices WHERE status IN ('dismissed','actioned') AND reviewed<? AND (email='' OR (receipt_sent_at IS NOT NULL AND decision_sent_at IS NOT NULL))",now()-180*DAY);
  await run(db,"DELETE FROM reports WHERE status<>'open' AND created<?",now()-180*DAY);
  if(full)await run(db,'INSERT OR IGNORE INTO retention_state(slot) VALUES(1)');
  const orphan=full?await scanOrphanMedia(env):{queued:0,errors:0};
@@ -158,8 +159,9 @@ async function handleLegalNotice(request,env,auth){
  if(!location||!explanation||d.goodFaith!==true||name===null||email===null)return err('Provide the exact location, explanation and good-faith declaration.');
  if(!exception&&(!name||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))return err('Provide your name and valid email unless the narrow child sexual abuse reporting exception applies.');
  if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return err('Email address is invalid.');
- const db=env.DB,recent=await first(db,'SELECT count(*) AS n FROM legal_notices WHERE email=? AND created>?',email,now()-3600000);
- if(recent.n>=12)return err('Too many notices from this address. Please use the contact channel for urgent legal reports.',429);
+ const db=env.DB,recent=await first(db,'SELECT count(*) AS n FROM legal_notices WHERE lower(email)=lower(?) AND created>?',email,now()-3600000);
+ if(recent.n>=8)return err('Too many notices from this address. Please use the contact channel for urgent legal reports.',429);
+ const global=await first(db,'SELECT count(*) AS n FROM legal_notices WHERE created>?',now()-3600000);if(global.n>=60)return err('The reporting form is temporarily busy. Email jourhelp@icloud.com for a report or urgent legal notice.',429);
  const profile=auth?await first(db,'SELECT id FROM profiles WHERE auth_id=?',auth):null,ref=uid();
  await run(db,'INSERT INTO legal_notices(id,reporter,name,email,location,explanation,anonymous_exception,good_faith,created) VALUES(?,?,?,?,?,?,?,?,?)',ref,profile?.id||null,name,email,location,explanation,exception?1:0,1,now());
  return json({reference:ref,status:'received'},201);
@@ -188,10 +190,14 @@ export async function handler(request,env,identity=null){
  if(!env.DB)return err('The JourStory database is not ready.',503);
  const db=env.DB;
  const me=await first(db,'SELECT * FROM profiles WHERE auth_id=?',auth);
+ const suspension=me?await first(db,'SELECT basis,reason,created FROM member_suspensions WHERE profile_id=?',me.id):null;
  if(identity?.emailConfirmed&&env.OWNER_EMAIL&&identity.email?.toLowerCase()===env.OWNER_EMAIL.toLowerCase())await run(db,'INSERT OR IGNORE INTO site_admin(slot,auth_id) VALUES(1,?)',auth);
  const admin=!!await first(db,'SELECT 1 AS yes FROM site_admin WHERE slot=1 AND auth_id=?',auth);
- if(path==='/api/me'&&method==='GET')return json({signedIn:true,profile:publicProfile(me),admin,registrationOpen:signupOpen(env)||admin,termsRequired:!accepted(me),termsVersion:TERMS_VERSION});
+ if(path==='/api/me'&&method==='GET')return json({signedIn:true,profile:publicProfile(me),admin,registrationOpen:signupOpen(env)||admin,termsRequired:!accepted(me),termsVersion:TERMS_VERSION,suspension});
  if(method!=='GET'&&!isTrustedWrite(request,env))return err('That action must come from JourStory.',403);
+ if(!me&&path==='/api/account'&&method==='DELETE'){const d=await body(request);if(d.confirm!=='DELETE')return err('Type DELETE to confirm.');await run(db,'DELETE FROM site_admin WHERE auth_id=?',auth);return json({ok:true,authDeletionRequired:true});}
+ if(!me&&path==='/api/export'&&method==='GET')return json({exported:new Date().toISOString(),accountConfirmed:true,profile:null,note:'No JourStory profile has been created. Contact jourhelp@icloud.com for other account data.'});
+ if(suspension&&!['/api/export','/api/account','/api/safety'].includes(path)&&!path.startsWith('/api/appeal/'))return err('Your membership is paused. You can export or delete your data, review the decision or contact jourhelp@icloud.com.',403);
  if(path==='/api/accept'&&method==='POST'){
   if(!me)return err('Create your profile first.',403);const d=await body(request);
   if(d.version!==TERMS_VERSION)return err('The policy has changed. Reload JourStory to review the current version and confirm again.',409);
@@ -221,7 +227,7 @@ export async function handler(request,env,identity=null){
   const stories=await rows(db,'SELECT id,body,alt,created,expires,hidden,(image_key IS NOT NULL) AS has_image FROM stories WHERE author=? AND expires>?',id,now());
   return json({exported:new Date().toISOString(),profile,posts:posts.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/'+p.id:null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,body,created,hidden FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account. Expired and hidden media are not available through these links; contact the privacy contact for a complete copy when applicable.'});
  }
- if(path!=='/api/account'&&!accepted(me)){
+ if(!['/api/account','/api/safety'].includes(path)&&!path.startsWith('/api/appeal/')&&!accepted(me)){
   let ownMedia=false;
   if(method==='GET'&&path.startsWith('/media/')){
    const target=path.split('/').pop();
@@ -282,7 +288,7 @@ export async function handler(request,env,identity=null){
  if(path==='/api/explore'&&method==='GET'){
   const q=(url.searchParams.get('q')||'').trim().slice(0,80),pattern='%'+q.replace(/[%_]/g,' ')+'%';
   const people=await rows(db,`SELECT id,handle,display_name,bio,color,(avatar_key IS NOT NULL) AS has_avatar,EXISTS(SELECT 1 FROM following f WHERE f.actor=? AND f.target=u.id) AS following FROM profiles u
-  WHERE u.id<>? AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.actor=? AND b.target=u.id) OR (b.target=? AND b.actor=u.id))
+  WHERE u.id<>? AND NOT EXISTS(SELECT 1 FROM member_suspensions ms WHERE ms.profile_id=u.id) AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.actor=? AND b.target=u.id) OR (b.target=? AND b.actor=u.id))
   AND (u.handle ILIKE ? OR u.display_name ILIKE ? OR u.bio ILIKE ?) ORDER BY created DESC LIMIT 30`,id,id,id,id,pattern,pattern,pattern);
   return json({people,posts:q?await postRows(db,id,'AND p.body ILIKE ?',[pattern]):[]});
  }
@@ -332,13 +338,14 @@ export async function handler(request,env,identity=null){
   return json({ok:true});
  }
  if(path==='/api/blocks'&&method==='GET')return json({people:await rows(db,'SELECT u.id,u.handle,u.display_name,u.color,(u.avatar_key IS NOT NULL) AS has_avatar FROM blocks b JOIN profiles u ON u.id=b.target WHERE b.actor=?',id)});
- if(path==='/api/activity'&&method==='GET')return json({notices:await rows(db,`SELECT n.id,n.kind,n.post,n.created,n.seen,u.id AS actor,u.display_name,u.handle,u.color,(u.avatar_key IS NOT NULL) AS has_avatar FROM notices n JOIN profiles u ON u.id=n.actor WHERE n.target=? AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.actor=? AND b.target=n.actor) OR (b.target=? AND b.actor=n.actor)) ORDER BY n.created DESC LIMIT 80`,id,id,id)});
+ if(path==='/api/activity'&&method==='GET')return json({notices:await rows(db,`SELECT n.id,n.kind,n.post,n.created,n.seen,u.id AS actor,u.display_name,u.handle,u.color,(u.avatar_key IS NOT NULL) AS has_avatar FROM notices n JOIN profiles u ON u.id=n.actor WHERE n.target=? AND NOT EXISTS(SELECT 1 FROM member_suspensions ms WHERE ms.profile_id=n.actor) AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.actor=? AND b.target=n.actor) OR (b.target=? AND b.actor=n.actor)) ORDER BY n.created DESC LIMIT 80`,id,id,id)});
  if(path==='/api/activity/read'&&method==='POST'){await run(db,'UPDATE notices SET seen=1 WHERE target=?',id);return json({ok:true})}
  if(path==='/api/report'&&method==='POST'){
   const d=await body(request),reason=safeText(d.reason,300);
   if(!reason||!['post','profile','comment','story'].includes(d.type)||!validId(d.target))return err('Choose a reason for your report.');
   let target;if(d.type==='post')target=await canSee(db,id,d.target);else if(d.type==='story')target=await visibleStory(db,id,d.target);else if(d.type==='profile')target=!await unavailable(db,id,d.target)&&await first(db,'SELECT id FROM profiles WHERE id=?',d.target);else {const c=await first(db,'SELECT * FROM comments WHERE id=? AND hidden=0',d.target);target=c&&await canSee(db,id,c.post)&&!await unavailable(db,id,c.author)}
   if(!target)return err('Item not found.',404);
+  const recentReports=await first(db,'SELECT count(*) AS n FROM reports WHERE reporter=? AND created>?',id,now()-3600000);if(recentReports.n>=12)return err('Too many reports this hour. Contact jourhelp@icloud.com for urgent safety issues.',429);
   const prior=await first(db,'SELECT id FROM reports WHERE reporter=? AND target_type=? AND target_id=? AND status=\'open\'',id,d.type,d.target);
   if(!prior)await run(db,'INSERT INTO reports(id,reporter,target_type,target_id,reason,created) VALUES(?,?,?,?,?,?)',uid(),id,d.type,d.target,reason,now());
   return json({ok:true});
@@ -358,11 +365,24 @@ export async function handler(request,env,identity=null){
   await run(db,'UPDATE moderation_actions SET appeal_status=? WHERE id=?',d.action+': '+reason,aid);
   return json({ok:true});
  }
- if(path==='/api/moderation/legal-notices'&&method==='GET'&&admin)return json({notices:await rows(db,"SELECT id,name,email,location,explanation,anonymous_exception,created,status,resolution,reviewed FROM legal_notices ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END,created DESC LIMIT 100")});
+ if(path==='/api/moderation/legal-notices'&&method==='GET'&&admin)return json({notices:await rows(db,"SELECT id,name,email,location,explanation,anonymous_exception,created,status,resolution,reviewed,receipt_sent_at,decision_sent_at FROM legal_notices ORDER BY CASE WHEN email<>'' AND receipt_sent_at IS NULL THEN 0 WHEN status IN ('open','escalated') THEN 1 WHEN email<>'' AND decision_sent_at IS NULL THEN 2 ELSE 3 END,created DESC LIMIT 100")});
+ if(path==='/api/moderation/notice-dispatch'&&method==='POST'&&admin){const d=await body(request);if(!validId(d.id)||!['receipt','decision'].includes(d.kind))return err('Choose a notice and the email you actually sent.');const n=await first(db,'SELECT email,status,resolution FROM legal_notices WHERE id=?',d.id);if(!n||!n.email||(d.kind==='decision'&&!n.resolution))return err('This dispatch cannot be recorded yet.');await run(db,'UPDATE legal_notices SET '+(d.kind==='receipt'?'receipt_sent_at':'decision_sent_at')+'=? WHERE id=?',now(),d.id);return json({ok:true});}
  if(path.startsWith('/api/moderation/legal-notice/')&&method==='POST'&&admin){
   const nid=path.split('/').pop(),d=await body(request),reason=safeText(d.reason,1200),n=await first(db,'SELECT id FROM legal_notices WHERE id=?',nid);if(!n||!reason||!['dismissed','actioned','escalated'].includes(d.action))return err('Record the decision and reasons.');
   if(d.hide===true){const tables={post:'posts',comment:'comments',story:'stories'},table=tables[d.targetType],basis=safeText(d.basis,300);if(!table||!validId(d.targetId)||!basis||d.action!=='actioned')return err('To hide content, identify the exact item and legal or rule basis.');const item=await first(db,'SELECT author FROM '+table+' WHERE id=?',d.targetId);if(!item)return err('Content not found. Check its ID.');await run(db,'UPDATE '+table+' SET hidden=1 WHERE id=?',d.targetId);await recordModeration(db,{recipient:item.author,type:d.targetType,target:d.targetId,reason,basis,action:'Content hidden by human moderator following an illegal-content notice'});}
-  await run(db,'UPDATE legal_notices SET status=?,resolution=?,reviewed=? WHERE id=?',d.action,reason,now(),nid);return json({ok:true});
+  await run(db,'UPDATE legal_notices SET status=?,resolution=?,reviewed=?,decision_sent_at=NULL WHERE id=?',d.action,reason,now(),nid);return json({ok:true});
+ }
+ if(path==='/api/moderation/suspensions'&&method==='GET'&&admin)return json({suspensions:await rows(db,'SELECT ms.profile_id,ms.reason,ms.basis,ms.created,p.handle,p.display_name FROM member_suspensions ms JOIN profiles p ON p.id=ms.profile_id ORDER BY ms.created DESC LIMIT 100')});
+ if(path==='/api/moderation/suspension'&&method==='POST'&&admin){
+  const d=await body(request),target=d.profileId,reason=safeText(d.reason,1200),basis=safeText(d.basis,300);
+  if(!validId(target)||!reason||!basis||!['pause','restore'].includes(d.action))return err('Choose a member and record a reason and rule or legal basis.');
+  if(target===me.id)return err('The owner cannot suspend their own account.',403);
+  const targetProfile=await first(db,'SELECT id FROM profiles WHERE id=?',target);if(!targetProfile)return err('Member not found.',404);
+  if(d.action==='pause'){await run(db,'INSERT INTO member_suspensions(profile_id,basis,reason,created) VALUES(?,?,?,?) ON CONFLICT(profile_id) DO UPDATE SET basis=excluded.basis,reason=excluded.reason,created=excluded.created',target,basis,reason,now());}
+  else {await run(db,'DELETE FROM member_suspensions WHERE profile_id=?',target);}
+  await recordModeration(db,{recipient:target,type:'profile',target,reason,basis,action:d.action==='pause'?'Membership paused by human moderator':'Membership restored by human moderator'});
+  if(validId(d.reportId))await run(db,"UPDATE reports SET status=? WHERE id=? AND target_type='profile' AND target_id=?",d.action==='pause'?'hidden':'dismissed',d.reportId,target);
+  return json({ok:true});
  }
  if(path==='/api/maintenance'&&method==='POST'&&admin)return json(await fullMaintenance(env,'owner-manual'));
  if(path==='/api/maintenance'&&method==='GET'&&admin){const r=await first(db,'SELECT last_run,last_success,stories_removed,objects_removed,errors,last_source FROM retention_state WHERE slot=1');return json({...r||{last_run:null,last_success:null,stories_removed:0,objects_removed:0,errors:0},pending:(await first(db,'SELECT count(*) AS n FROM media_cleanup_queue')).n,expired:(await first(db,'SELECT count(*) AS n FROM stories WHERE expires<=?',now())).n});}

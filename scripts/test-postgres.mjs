@@ -82,6 +82,11 @@ assert.equal((await ok('/api/legal/notice-status',null,'POST',{reference:notice.
 assert.equal((await request('/api/moderation/legal-notices','u2')).status,404);
 await ok('/api/moderation/legal-notice/'+notice.reference,'u1','POST',{action:'dismissed',reason:'Synthetic notice reviewed'});
 assert.equal((await ok('/api/legal/notice-status',null,'POST',{reference:notice.reference,email:'reporter@example.test'})).status,'dismissed');
+assert.equal((await request('/api/moderation/notice-dispatch','u2','POST',{id:notice.reference,kind:'receipt'})).status,404);
+await ok('/api/moderation/notice-dispatch','u1','POST',{id:notice.reference,kind:'receipt'});
+await ok('/api/moderation/notice-dispatch','u1','POST',{id:notice.reference,kind:'decision'});
+const sentNotice=(await ok('/api/moderation/legal-notices','u1')).notices.find(x=>x.id===notice.reference);assert.ok(sentNotice.receipt_sent_at&&sentNotice.decision_sent_at);
+
 await ok('/api/avatar','u2','POST',{photo:null});assert.equal((await ok('/api/me','u2')).profile.has_avatar,false);
 assert.equal((await request('/media/avatar/'+b.profile.id,'u1')).status,404);
 // User erasure must hide content even when object storage is failing, and retain a retry record.
@@ -119,5 +124,18 @@ assert.equal(spoof.status,401);
 assert.equal((await request('/api/maintenance-job',null,'POST')).status,403);
 env.CRON_AUTHORIZED=true;await env.pg.query("UPDATE retention_state SET last_run=NULL WHERE slot=1");
 assert.ok((await ok('/api/maintenance-job',null,'POST')).ok);env.CRON_AUTHORIZED=false;
+assert.equal((await request('/api/moderation/suspension','u2','POST',{profileId:a.profile.id,reason:'test',basis:'test',action:'pause'})).status,404);
+await ok('/api/moderation/suspension','u1','POST',{profileId:b.profile.id,reason:'Test safety review',basis:'Community rule',action:'pause'});
+assert.equal((await ok('/api/me','u2')).suspension.reason,'Test safety review');
+assert.equal((await request('/api/feed','u2')).status,403);
+assert.equal((await request('/api/person/'+b.profile.id,'u1')).status,404);
+assert.equal((await ok('/api/explore?q=bob','u1')).people.length,0);
+assert.ok((await ok('/api/export','u2')).profile);
+assert.ok((await ok('/api/safety','u2')).actions.some(x=>x.action.includes('paused')));
+assert.equal((await ok('/api/moderation/suspensions','u1')).suspensions.length,1);
+await ok('/api/moderation/suspension','u1','POST',{profileId:b.profile.id,reason:'Test review complete',basis:'Community rule',action:'restore'});
+assert.equal((await ok('/api/me','u2')).suspension,null);
+assert.equal((await ok('/api/export','new-visitor')).profile,null);
+assert.equal((await ok('/api/account','new-visitor','DELETE',{confirm:'DELETE'})).authDeletionRequired,true);
 await ok('/api/account','u2','DELETE',{confirm:'DELETE'});assert.equal((await ok('/api/me','u2')).profile,null);await ok('/api/maintenance','u1','POST');assert.equal(env.objects.size,0);assert.equal((await ok('/api/feed','u1')).posts[0].likes,0);
 console.log('Verified actual PostgreSQL schema and independent backend logic; verified identity, unique usernames, per-account ownership, feeds, follows, likes, comments, bookmarks, media, activity, search, blocking, moderation, deletion, age and terms gates, private notices, appeal decisions, avatar removal 24-hour expiry, storage outage retry, old orphan removal, owner-only maintenance, and scheduled handler.');
