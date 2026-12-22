@@ -31,11 +31,11 @@ assert.equal((await check(event)).error.http_code,429);
 await pg.exec("UPDATE jourstory.signup_control SET mode='closed'");
 assert.equal((await check(event)).error.http_code,403);
 // Expanded invitation beta: preserve daily human review, invitation requirements and hard cap.
-await pg.exec("UPDATE jourstory.signup_control SET mode='invite',instant_operated=false,max_accounts=50,safety_checked_at=NULL; INSERT INTO jourstory.signup_invites(email,expires_at) VALUES('test@example.test',now()+interval '1 day')");
+await pg.exec("UPDATE jourstory.signup_control SET mode='invite',instant_operated=false,max_accounts=100,safety_checked_at=NULL; INSERT INTO jourstory.signup_invites(email,expires_at) VALUES('test@example.test',now()+interval '1 day')");
 assert.equal((await check(event)).error.http_code,403);
 await pg.exec("UPDATE jourstory.signup_control SET safety_checked_at=(extract(epoch from clock_timestamp())*1000)::bigint");
 assert.deepEqual(await check(event),{});
-await pg.exec("INSERT INTO auth.users SELECT gen_random_uuid() FROM generate_series(1,25)");
+await pg.exec("INSERT INTO auth.users SELECT gen_random_uuid() FROM generate_series(1,75)");
 assert.equal((await check(event)).error.http_code,429);
 await pg.exec("DELETE FROM auth.users; DELETE FROM jourstory.signup_invites");
 assert.equal((await check(event)).error.http_code,403);

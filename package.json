@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build-supabase.mjs",
-    "test": "node scripts/test-postgres.mjs && node scripts/storage-test.mjs && node scripts/auth-ui-test.mjs && node scripts/policy-ui-test.mjs && node scripts/signup-gate-test.mjs && node scripts/build-supabase.mjs",
+    "test": "node scripts/test-postgres.mjs && node scripts/audience-test.mjs && node scripts/audience-ui-test.mjs && node scripts/storage-test.mjs && node scripts/auth-ui-test.mjs && node scripts/policy-ui-test.mjs && node scripts/signup-gate-test.mjs && node scripts/build-supabase.mjs",
     "validate": "node --check dist/client.js && node --check dist/auth.js"
   },
   "dependencies": {

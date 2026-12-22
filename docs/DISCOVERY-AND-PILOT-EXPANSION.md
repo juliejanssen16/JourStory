@@ -1,5 +1,7 @@
 # JourStory invited-adult pilot expansion — 22 December 2026
 
+**Later limited amendment:** [per-post audiences and 100-account pilot](POST-AUDIENCES-AND-100-MEMBER-PILOT.md). The older 50-account assessment remains as historical context.
+
 This limited amendment supplements the [original GDPR assessment](GDPR-SELF-ASSESSMENT.md) and [DM review](DM-SAFETY-REVIEW.md). It does not authorize public registration, public visitor access to member data, commercial activity, minors, sensitive-data processing or unrestricted messaging. It is not legal certification.
 
 The owner confirmed she can personally verify invited participants are adults and monitor reports daily at the expanded size. The cap is 50 accounts total, including the operator. Existing signup still requires an individually approved email and verification; the production database mode constraint stays invite-only. With the larger tier enabled, new signup is held if the owner has not performed the daily safety check in the past 24 hours. Never certify a checklist on behalf of the controller. Existing members retain access unless the community is paused. Review actual report response times, activity, provider capacity and abuse; pause intake or community if monitoring becomes impractical. Free capacity may be exhausted sooner; no paid upgrade is authorized.
