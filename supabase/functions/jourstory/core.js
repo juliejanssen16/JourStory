@@ -11,7 +11,8 @@ const accepted=p=>!!p&&p.age_confirmed===1&&p.accepted_version===TERMS_VERSION;
 const first=(db,s,...a)=>db.prepare(s).bind(...a).first();
 const rows=async(db,s,...a)=>(await db.prepare(s).bind(...a).all()).results||[];
 const run=(db,s,...a)=>db.prepare(s).bind(...a).run();
-const publicProfile=p=>p&&({id:p.id,handle:p.handle,display_name:p.display_name,bio:p.bio,color:p.color,created:p.created,has_avatar:!!p.avatar_key,discoverable:!!p.discoverable});
+const gradientArray=raw=>typeof raw==='string'&&/^#[a-f0-9]{6},#[a-f0-9]{6}(,#[a-f0-9]{6})?$/.test(raw)?raw.split(','):[];
+const publicProfile=p=>p&&({id:p.id,handle:p.handle,display_name:p.display_name,bio:p.bio,color:p.color,created:p.created,has_avatar:!!p.avatar_key,discoverable:!!p.discoverable,gradient:gradientArray(p.profile_gradient),has_banner:!!p.banner_key,banner_alt:p.banner_alt||''});
 const safeText=(v,max)=>typeof v==='string'&&v.trim().length<=max?v.trim():null;
 const sharingReviewed=d=>d.privacyReviewed===true;
 const sharingError=()=>err('Check the privacy reminder before sharing. Do not include sensitive information or other people’s private details.');
@@ -38,8 +39,8 @@ async function discoverableTo(db,viewer,target){
 async function profileFor(db,viewer,p){
  const {approved,requested}=await connectionState(db,viewer,p.id);
  const discovery=await discoverableTo(db,viewer,p.id);
- if(!approved)return {id:p.id,handle:p.handle,display_name:discovery?p.display_name:p.handle,bio:discovery?p.bio:'',color:discovery?p.color:'rose',has_avatar:discovery&&!!p.has_avatar,following:false,requested,private:true,discoverable:discovery};
- return {...p,following:viewer!==p.id,requested:false,private:false,discoverable:discovery};
+ if(!approved)return {id:p.id,handle:p.handle,display_name:discovery?p.display_name:p.handle,bio:discovery?p.bio:'',color:discovery?p.color:'rose',has_avatar:discovery&&!!p.has_avatar,following:false,requested,private:true,discoverable:discovery,gradient:discovery?gradientArray(p.profile_gradient):[],has_banner:false,banner_alt:''};
+ const {profile_gradient,...data}=p;return {...data,gradient:gradientArray(profile_gradient),following:viewer!==p.id,requested:false,private:false,discoverable:discovery};
 }
 async function body(req){
  if(!req.headers.get('content-type')?.includes('application/json'))throw Object.assign(new Error('Use JSON.'),{status:415});
@@ -154,7 +155,7 @@ async function visibleStory(db,actor,storyId){
  return first(db,`SELECT s.* FROM stories s WHERE s.id=? AND s.hidden=0 AND s.expires>? AND approved_viewer(?,s.author)`,storyId,now(),actor);
 }
 async function isReferenced(db,key){
- return !!await first(db,'SELECT 1 AS yes FROM profiles WHERE avatar_key=? UNION ALL SELECT 1 FROM posts WHERE image_key=? UNION ALL SELECT 1 FROM stories WHERE image_key=? LIMIT 1',key,key,key);
+ return !!await first(db,'SELECT 1 AS yes FROM profiles WHERE avatar_key=? OR banner_key=? UNION ALL SELECT 1 FROM posts WHERE image_key=? UNION ALL SELECT 1 FROM stories WHERE image_key=? LIMIT 1',key,key,key,key);
 }
 async function drainMediaQueue(env){
  const db=env.DB,queue=await rows(db,'SELECT object_key FROM media_cleanup_queue ORDER BY queued,object_key LIMIT 25');
@@ -177,7 +178,7 @@ async function scanOrphanMedia(env){
   let queued=0;
   for(const obj of result.objects){
    // Only application-created unique image keys, and never an in-flight upload.
-   if(!/^(avatars|posts|stories)\/[a-f0-9-]{36}$/.test(obj.key)||!(new Date(obj.uploaded).getTime()<=now()-DAY))continue;
+   if(!/^(avatars|banners|posts|stories)\/[a-f0-9-]{36}$/.test(obj.key)||!(new Date(obj.uploaded).getTime()<=now()-DAY))continue;
    if(!await isReferenced(db,obj.key)){await run(db,'INSERT OR IGNORE INTO media_cleanup_queue(object_key,queued) VALUES(?,?)',obj.key,now());queued++}
   }
   await run(db,'UPDATE retention_state SET orphan_cursor=? WHERE slot=1',result.truncated&&result.cursor?result.cursor:null);
@@ -295,17 +296,17 @@ export async function handler(request,env,identity=null){
  if(!me)return err('Create your profile first.',403);
  const id=me.id;
  if(path==='/api/export'&&method==='GET'){
-  const profile={...publicProfile(me),accepted_version:me.accepted_version,accepted_at:me.accepted_at,age_confirmed:!!me.age_confirmed,privacy_paused_at:me.privacy_paused_at||null,avatar:me.avatar_key?'/media/export/avatar/'+id:null,dm_enabled:!!me.dm_enabled};
+  const profile={...publicProfile(me),accepted_version:me.accepted_version,accepted_at:me.accepted_at,age_confirmed:!!me.age_confirmed,privacy_paused_at:me.privacy_paused_at||null,avatar:me.avatar_key?'/media/export/avatar/'+id:null,banner:me.banner_key?'/media/export/banner/'+id:null,dm_enabled:!!me.dm_enabled};
   const posts=await rows(db,'SELECT p.id,p.body,p.alt,p.created,p.hidden,p.audience,(p.image_key IS NOT NULL) AS has_image,ARRAY(SELECT m.recipient FROM post_audience_members m WHERE m.post=p.id ORDER BY m.recipient) AS selected_recipients FROM posts p WHERE p.author=?',id);
   const stories=await rows(db,'SELECT id,body,alt,created,expires,hidden,(image_key IS NOT NULL) AS has_image FROM stories WHERE author=? AND expires>?',id,now());
   return json({exported:new Date().toISOString(),account:{email:identity.email,auth_id:identity.id,emailVerified:identity.emailConfirmed},profile,posts:posts.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/post/'+p.id:null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,parent_id,reply_depth,body,created,hidden FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),commentReactions:await rows(db,'SELECT comment,emoji,created FROM comment_reactions WHERE actor=?',id),directMessages:await rows(db,'SELECT id,author,recipient,body,created,expires,seen FROM direct_messages WHERE (author=? OR recipient=?) AND expires>? AND (hidden=0 OR author=?)',id,id,now(),id),directMessageReactions:await rows(db,'SELECT r.message,r.emoji,r.created FROM dm_reactions r JOIN direct_messages m ON m.id=r.message WHERE r.actor=? AND m.expires>?',id,now()),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),followers:await rows(db,'SELECT actor,created FROM following WHERE target=?',id),followRequests:await rows(db,'SELECT actor,target,created FROM follow_requests WHERE actor=? OR target=?',id,id),connectionCode:await first(db,'SELECT created,expires FROM connection_codes WHERE target=? AND expires>?',id,now()),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,kind,name,email,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account and are restricted to your own media. Expired and hidden media are not available through these links; use the privacy contact if you need other retained information.'});
  }
- if(path.startsWith('/media/export/')&&method==='GET'){const m=path.match(/^\/media\/export\/(avatar|post|story)\/([a-f0-9-]{36})$/);if(!m||!env.BUCKET)return err('Not found.',404);let key;if(m[1]==='avatar'&&m[2]===id)key=me.avatar_key;else if(m[1]==='post')key=(await first(db,'SELECT image_key FROM posts WHERE id=? AND author=? AND hidden=0',m[2],id))?.image_key;else if(m[1]==='story')key=(await first(db,'SELECT image_key FROM stories WHERE id=? AND author=? AND hidden=0 AND expires>?',m[2],id,now()))?.image_key;if(!key)return err('Not found.',404);const o=await env.BUCKET.get(key);if(!o)return err('Not found.',404);return new Response(o.body,{headers:{...headers,'content-type':o.httpMetadata?.contentType||'image/jpeg','cache-control':'private, no-store','content-disposition':'attachment'}});}
+ if(path.startsWith('/media/export/')&&method==='GET'){const m=path.match(/^\/media\/export\/(avatar|banner|post|story)\/([a-f0-9-]{36})$/);if(!m||!env.BUCKET)return err('Not found.',404);let key;if(m[1]==='avatar'&&m[2]===id)key=me.avatar_key;else if(m[1]==='banner'&&m[2]===id)key=me.banner_key;else if(m[1]==='post')key=(await first(db,'SELECT image_key FROM posts WHERE id=? AND author=? AND hidden=0',m[2],id))?.image_key;else if(m[1]==='story')key=(await first(db,'SELECT image_key FROM stories WHERE id=? AND author=? AND hidden=0 AND expires>?',m[2],id,now()))?.image_key;if(!key)return err('Not found.',404);const o=await env.BUCKET.get(key);if(!o)return err('Not found.',404);return new Response(o.body,{headers:{...headers,'content-type':o.httpMetadata?.contentType||'image/jpeg','cache-control':'private, no-store','content-disposition':'attachment'}});}
  if(!['/api/account','/api/safety'].includes(path)&&!path.startsWith('/api/appeal/')&&!accepted(me)){
   let ownMedia=false;
   if(method==='GET'&&path.startsWith('/media/')){
    const target=path.split('/').pop();
-   if(path.startsWith('/media/avatar/'))ownMedia=target===id;
+   if(path.startsWith('/media/avatar/')||path.startsWith('/media/banner/'))ownMedia=target===id;
    else if(path.startsWith('/media/story/'))ownMedia=!!await first(db,'SELECT 1 FROM stories WHERE id=? AND author=? AND expires>?',target,id,now());
    else ownMedia=!!await first(db,'SELECT 1 FROM posts WHERE id=? AND author=?',target,id);
   }
@@ -317,6 +318,21 @@ export async function handler(request,env,identity=null){
   if(typeof d.active!=='boolean')return err('Choose a visibility setting.');
   if(d.active&&(d.informed!==true||!await discoveryOpen(db)))return err('Read the Discover notice first. Discovery is limited to the invited adult beta.');
   await run(db,'UPDATE profiles SET discoverable=? WHERE id=?',d.active,id);
+  return json({profile:publicProfile(await first(db,'SELECT * FROM profiles WHERE id=?',id))});
+ }
+ if(path==='/api/appearance'&&method==='POST'){
+  const d=await body(request),g=d.gradient;
+  if(!Array.isArray(g)||![0,2,3].includes(g.length)||g.some(c=>typeof c!=='string'||!/^#[0-9a-fA-F]{6}$/.test(c)))return err('Use the default gradient or exactly two or three valid colours.');
+  if(d.banner!==undefined&&d.banner!==null&&typeof d.banner!=='string')return err('Choose a banner image or remove it.');
+  if(d.banner&&(!sharingReviewed(d)||!env.BUCKET))return err(env.BUCKET?'Confirm the privacy reminder before uploading a banner.':'Photo storage is not ready.');
+  let key=me.banner_key,alt=me.banner_alt||'';
+  if(d.banner===null){key=null;alt='';}
+  else if(d.banner!==undefined||d.bannerAlt!==undefined){
+   alt=safeText(d.bannerAlt||'',220);if(alt===null||((d.banner||key)&&!alt))return err('Describe the banner image for accessibility (up to 220 characters).');if(!d.banner&&!key)alt='';
+  }
+  if(await limited(db,id,'appearance',12))return err('Please wait before changing your appearance again.',429);
+  if(d.banner){let img;try{img=imageBytes(d.banner)}catch(error){return err(error.message)}key='banners/'+uid();await env.BUCKET.put(key,img.bytes,{httpMetadata:{contentType:img.mime}})}
+  try{await run(db,'UPDATE profiles SET profile_gradient=?,banner_key=?,banner_alt=? WHERE id=?',g.map(c=>c.toLowerCase()).join(','),key,alt,id)}catch(error){if(d.banner&&key)await run(db,'INSERT OR IGNORE INTO media_cleanup_queue(object_key,queued) VALUES(?,?)',key,now());throw error}
   return json({profile:publicProfile(await first(db,'SELECT * FROM profiles WHERE id=?',id))});
  }
  if(path==='/api/avatar'&&method==='POST'){
@@ -345,6 +361,12 @@ export async function handler(request,env,identity=null){
   const storyId=path.split('/').pop(),story=await first(db,'SELECT * FROM stories WHERE id=? AND author=?',storyId,id);if(!story)return err('Story is unavailable.',404);
   await run(db,'DELETE FROM stories WHERE id=? AND author=?',storyId,id);return json({ok:true});
  }
+ if(path.startsWith('/media/banner/')&&method==='GET'){
+  const target=path.split('/').pop();if(!validId(target)||!(await connectionState(db,id,target)).approved)return err('Not found.',404);
+  const u=await first(db,'SELECT banner_key FROM profiles WHERE id=?',target);if(!u?.banner_key||!env.BUCKET)return err('Not found.',404);
+  const o=await env.BUCKET.get(u.banner_key);if(!o)return err('Not found.',404);
+  return new Response(o.body,{headers:{...headers,'content-type':o.httpMetadata?.contentType||'image/jpeg','cache-control':'private, no-store'}});
+ }
  if(path.startsWith('/media/avatar/')&&method==='GET'){
   const target=path.split('/').pop();if(!validId(target)||(!(await connectionState(db,id,target)).approved&&!await discoverableTo(db,id,target)))return err('Not found.',404);
   const u=await first(db,'SELECT avatar_key FROM profiles WHERE id=?',target);if(!u?.avatar_key||!env.BUCKET)return err('Not found.',404);
@@ -371,7 +393,7 @@ export async function handler(request,env,identity=null){
   const q=(url.searchParams.get('q')||'').trim().slice(0,80).replace(/^@/,'');const pattern='%'+q.replace(/[%_]/g,' ')+'%';
   if(await limited(db,id,'search',90))return err('Please slow down your searches.',429);
   // Only explicitly listed profiles are browsable by all signed-in invited members.
-  const list=await rows(db,`SELECT u.id,u.handle,u.display_name,u.bio,u.color,(u.avatar_key IS NOT NULL) AS has_avatar FROM profiles u
+  const list=await rows(db,`SELECT u.id,u.handle,u.display_name,u.bio,u.color,u.profile_gradient,(u.avatar_key IS NOT NULL) AS has_avatar FROM profiles u
   WHERE u.id<>? AND member_visible(?,u.id) AND ((approved_viewer(?,u.id) AND (u.handle ILIKE ? OR u.display_name ILIKE ? OR u.bio ILIKE ?)) OR (? AND u.discoverable AND u.age_confirmed=1 AND u.accepted_version=? AND (u.handle ILIKE ? OR u.display_name ILIKE ? OR u.bio ILIKE ?)) OR u.handle=lower(?))
   ORDER BY u.handle LIMIT 100`,id,id,id,pattern,pattern,pattern,await discoveryOpen(db),TERMS_VERSION,pattern,pattern,pattern,q);
   const people=await Promise.all(list.map(u=>profileFor(db,id,u)));
@@ -379,7 +401,7 @@ export async function handler(request,env,identity=null){
  }
  if(path.startsWith('/api/person/')&&method==='GET'){
   const target=path.split('/').pop();if(!validId(target)||await unavailable(db,id,target))return err('Profile is unavailable.',404);
-  const profile=await first(db,'SELECT id,handle,display_name,bio,color,created,(avatar_key IS NOT NULL) AS has_avatar,(SELECT count(*) FROM following f WHERE f.target=u.id AND member_visible(u.id,f.actor)) AS followers,(SELECT count(*) FROM following f WHERE f.actor=u.id AND member_visible(u.id,f.target)) AS following_count FROM profiles u WHERE id=?',target);
+  const profile=await first(db,'SELECT id,handle,display_name,bio,color,created,profile_gradient,(banner_key IS NOT NULL) AS has_banner,banner_alt,(avatar_key IS NOT NULL) AS has_avatar,(SELECT count(*) FROM following f WHERE f.target=u.id AND member_visible(u.id,f.actor)) AS followers,(SELECT count(*) FROM following f WHERE f.actor=u.id AND member_visible(u.id,f.target)) AS following_count FROM profiles u WHERE id=?',target);
   if(!profile)return err('Profile not found.',404);
   const safe=await profileFor(db,id,profile);
   return json({profile:safe,posts:await postRows(db,id,'AND p.author=?',[target])});

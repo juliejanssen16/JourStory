@@ -1,0 +1,14 @@
+import vm from 'node:vm';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const listeners={},context={document:{querySelector(){return{}},addEventListener:(k,fn)=>listeners[k]=fn},window:{}};
+vm.createContext(context);vm.runInContext(fs.readFileSync('web/client.js','utf8').replace(/\ninit\(\);\s*$/,''),context);
+assert.equal(context.gradientCSS(['#FF0000','#00ff00']),'linear-gradient(125deg,#ff0000,#00ff00)');
+assert.equal(context.gradientCSS(['#ff0000','url(evil)']),'linear-gradient(125deg,#f6d5e5,#f4e3ea,#e0d9f6)');
+assert.equal(context.channelHex([255,0,128]),'#ff0080');
+assert.deepEqual(Array.from(context.hexChannels('#ff0080')),[255,0,128]);
+const row=context.gradientRow(0,'#ff0080');assert.match(row,/type="color"/);assert.equal((row.match(/type="range"/g)||[]).length,3);assert.match(row,/aria-label="Colour 1 red"/);
+const own=context.profileCover({id:'id',gradient:['#ff0000','#00ff00'],has_banner:true,banner_alt:'<unsafe>'},true);
+assert.match(own,/data-private-media="\/media\/banner\/id"/);assert.match(own,/&lt;unsafe&gt;/);assert.match(own,/profile-gradient-strip/);assert.match(own,/Customize profile/);
+assert.ok(!context.profileCover({id:'id',gradient:[],has_banner:false},false).includes('data-private-media'));
+console.log('Verified RGB channel math, colour validation, slider accessibility, gradient rendering, private banner metadata escaping, and owner customization control.');

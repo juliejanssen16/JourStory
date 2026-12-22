@@ -13,13 +13,13 @@ async function api(path,method='GET',data){
 const currentUrl=()=>location.origin+location.pathname;
 function providerError(error){if(error)throw Error(error.message||'Sign-in failed.');}
 async function ready(){await auth.auth.getSession();try{config=await api('/config')}catch{};return config}
-async function media(path,signal){if(!/^\/media\/(?:avatar\/|story\/|export\/(?:avatar|post|story)\/)?[a-f0-9-]{36}$/.test(path))throw Error('Invalid image.');const response=await fetch(apiRoot+path,{headers:await authHeaders(),cache:'no-store',signal});if(!response.ok)throw Error('Image no longer available.');return await response.blob()}
+async function media(path,signal){if(!/^\/media\/(?:avatar\/|banner\/|story\/|export\/(?:avatar|banner|post|story)\/)?[a-f0-9-]{36}$/.test(path))throw Error('Invalid image.');const response=await fetch(apiRoot+path,{headers:await authHeaders(),cache:'no-store',signal});if(!response.ok)throw Error('Image no longer available.');return await response.blob()}
 const activeImages=new Map();
 function refreshPrivateMedia(){
  for(const [img,job] of activeImages){if(!img.isConnected||img.dataset.privateMedia!==job.path){job.abort.abort();if(job.url)URL.revokeObjectURL(job.url);activeImages.delete(img)}}
  for(const img of document.querySelectorAll('img[data-private-media]')){
   if(activeImages.has(img))continue;const path=img.dataset.privateMedia,job={path,abort:new AbortController(),url:null};activeImages.set(img,job);
-  media(path,job.abort.signal).then(blob=>{if(!img.isConnected||activeImages.get(img)!==job)return;job.url=URL.createObjectURL(blob);img.src=job.url}).catch(()=>{if(!img.isConnected)return;if(img.classList.contains('avatar-photo'))img.remove();else{const p=document.createElement('p');p.className='error-text';p.textContent='Photo unavailable.';img.replaceWith(p)}})
+  media(path,job.abort.signal).then(blob=>{if(!img.isConnected||activeImages.get(img)!==job)return;job.url=URL.createObjectURL(blob);img.src=job.url}).catch(()=>{if(!img.isConnected)return;if((img.classList.contains('avatar-photo')||img.classList.contains('profile-banner-photo')))img.remove();else{const p=document.createElement('p');p.className='error-text';p.textContent='Photo unavailable.';img.replaceWith(p)}})
  }
 }
 let queued=false;const observer=new MutationObserver(()=>{if(queued)return;queued=true;queueMicrotask(()=>{queued=false;refreshPrivateMedia()})});observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['data-private-media']});
