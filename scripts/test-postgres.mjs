@@ -87,6 +87,22 @@ await ok('/api/moderation/notice-dispatch','u1','POST',{id:notice.reference,kind
 await ok('/api/moderation/notice-dispatch','u1','POST',{id:notice.reference,kind:'decision'});
 const sentNotice=(await ok('/api/moderation/legal-notices','u1')).notices.find(x=>x.id===notice.reference);assert.ok(sentNotice.receipt_sent_at&&sentNotice.decision_sent_at);
 
+// A second independent human contact channel, accessible even while registrations are paused.
+const contactRequest={kind:'privacy',email:'contact@example.test',name:'',explanation:'Synthetic privacy request',acknowledged:true};
+assert.equal((await request('/api/legal/contact',null,'POST',{...contactRequest,acknowledged:false})).status,400);
+assert.equal((await request('/api/legal/contact',null,'POST',{...contactRequest,kind:'illegal-content'})).status,400);
+const contact=await ok('/api/legal/contact',null,'POST',contactRequest);
+assert.ok(contact.reference);
+assert.equal((await request('/api/legal/notice-status',null,'POST',{reference:contact.reference,email:'wrong@example.test'})).status,404);
+assert.equal((await ok('/api/legal/notice-status',null,'POST',{reference:contact.reference,email:contactRequest.email})).status,'open');
+assert.equal((await request('/api/moderation/legal-notices?kind=contact','u2')).status,404);
+assert.equal((await ok('/api/moderation/legal-notices?kind=contact','u1')).notices[0].kind,'privacy');
+assert.ok(!(await ok('/api/moderation/legal-notices','u1')).notices.some(n=>n.id===contact.reference));
+assert.equal((await request('/api/moderation/legal-notice/'+contact.reference,'u1','POST',{action:'actioned',reason:'Synthetic',hide:true,targetType:'post',targetId:p.id,basis:'Test'})).status,400);
+await ok('/api/moderation/legal-notice/'+contact.reference,'u1','POST',{action:'actioned',reason:'Synthetic contact reviewed'});
+await ok('/api/moderation/notice-dispatch','u1','POST',{id:contact.reference,kind:'receipt'});
+await ok('/api/moderation/notice-dispatch','u1','POST',{id:contact.reference,kind:'decision'});
+assert.equal((await ok('/api/legal/notice-status',null,'POST',{reference:contact.reference,email:contactRequest.email})).status,'actioned');
 await ok('/api/avatar','u2','POST',{photo:null});assert.equal((await ok('/api/me','u2')).profile.has_avatar,false);
 assert.equal((await request('/media/avatar/'+b.profile.id,'u1')).status,404);
 // User erasure must hide content even when object storage is failing, and retain a retry record.

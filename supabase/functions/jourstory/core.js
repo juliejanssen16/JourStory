@@ -129,7 +129,7 @@ async function pruneExpired(env,full=false){
  const expired=await rows(db,'SELECT id FROM stories WHERE expires<=? ORDER BY expires LIMIT 100',now());
  let removed=0;
  for(const story of expired)removed+=(await run(db,'DELETE FROM stories WHERE id=? AND expires<=?',story.id,now())).meta?.changes||0;
- const n=await run(db,"DELETE FROM legal_notices WHERE status IN ('dismissed','actioned') AND reviewed<? AND (email='' OR (receipt_sent_at IS NOT NULL AND decision_sent_at IS NOT NULL))",now()-180*DAY);
+ const n=await run(db,"DELETE FROM legal_notices WHERE status IN ('dismissed','actioned') AND GREATEST(reviewed,COALESCE(receipt_sent_at,0),COALESCE(decision_sent_at,0))<? AND (email='' OR (receipt_sent_at IS NOT NULL AND decision_sent_at IS NOT NULL))",now()-180*DAY);
  await run(db,"DELETE FROM reports WHERE status<>'open' AND created<?",now()-180*DAY);
  if(full)await run(db,'INSERT OR IGNORE INTO retention_state(slot) VALUES(1)');
  const orphan=full?await scanOrphanMedia(env):{queued:0,errors:0};
@@ -152,18 +152,19 @@ function signupOpen(env){return env.JOURSTORY_OPEN_REGISTRATION==='1'}
 async function recordModeration(db,{recipient,type,target,reason,basis,action}){
  if(recipient)await run(db,'INSERT INTO moderation_actions(id,recipient,target_type,target_id,reason,basis,action,created) VALUES(?,?,?,?,?,?,?,?)',uid(),recipient,type,target,reason,basis,action,now());
 }
-async function handleLegalNotice(request,env,auth){
+async function handleLegalNotice(request,env,auth,contact=false){
  if(!env.DB)return err('Reporting is temporarily unavailable.',503);
  if(!isTrustedWrite(request,env))return err('Submit notices from JourStory.',403);
- const d=await body(request), name=safeText(d.name||'',100),email=safeText(d.email||'',254),location=safeText(d.location,500),explanation=safeText(d.explanation,2200),exception=d.exception===true;
- if(!location||!explanation||d.goodFaith!==true||name===null||email===null)return err('Provide the exact location, explanation and good-faith declaration.');
- if(!exception&&(!name||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))return err('Provide your name and valid email unless the narrow child sexual abuse reporting exception applies.');
+ const d=await body(request), kind=contact?d.kind:'illegal-content', name=safeText(d.name||'',100),email=safeText(d.email||'',254),location=contact?'Contact request: '+String(kind):safeText(d.location,500),explanation=safeText(d.explanation,2200),exception=!contact&&d.exception===true;
+ if(contact&&(!['privacy','support','appeal','accessibility'].includes(kind)||d.acknowledged!==true))return err('Choose a contact topic and acknowledge the contact privacy notice.');
+ if(!location||!explanation||(!contact&&d.goodFaith!==true)||name===null||email===null)return err(contact?'Describe your request, using only necessary information.':'Provide the exact location, explanation and good-faith declaration.');
+ if(!exception&&((!contact&&!name)||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)))return err(contact?'Provide a valid email address for a private reply.':'Provide your name and valid email unless the narrow child sexual abuse reporting exception applies.');
  if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))return err('Email address is invalid.');
- const db=env.DB,recent=await first(db,'SELECT count(*) AS n FROM legal_notices WHERE lower(email)=lower(?) AND created>?',email,now()-3600000);
+ const db=env.DB,recent=await first(db,`SELECT count(*) AS n FROM legal_notices WHERE lower(email)=lower(?) AND created>? AND ${contact?"kind<>'illegal-content'":"kind='illegal-content'"}`,email,now()-3600000);
  if(recent.n>=8)return err('Too many notices from this address. Please use the contact channel for urgent legal reports.',429);
- const global=await first(db,'SELECT count(*) AS n FROM legal_notices WHERE created>?',now()-3600000);if(global.n>=60)return err('The reporting form is temporarily busy. Email jourhelp@icloud.com for a report or urgent legal notice.',429);
+ const global=await first(db,`SELECT count(*) AS n FROM legal_notices WHERE created>? AND ${contact?"kind<>'illegal-content'":"kind='illegal-content'"}`,now()-3600000);if(global.n>=60)return err('The reporting form is temporarily busy. Email jourhelp@icloud.com for a report or urgent legal notice.',429);
  const profile=auth?await first(db,'SELECT id FROM profiles WHERE auth_id=?',auth):null,ref=uid();
- await run(db,'INSERT INTO legal_notices(id,reporter,name,email,location,explanation,anonymous_exception,good_faith,created) VALUES(?,?,?,?,?,?,?,?,?)',ref,profile?.id||null,name,email,location,explanation,exception?1:0,1,now());
+ await run(db,'INSERT INTO legal_notices(id,reporter,name,email,location,explanation,anonymous_exception,good_faith,created,kind) VALUES(?,?,?,?,?,?,?,?,?,?)',ref,profile?.id||null,name,email,location,explanation,exception?1:0,contact?0:1,now(),kind);
  return json({reference:ref,status:'received'},201);
 }
 export async function handler(request,env,identity=null){
@@ -177,6 +178,7 @@ export async function handler(request,env,identity=null){
  }
  if(path==='/api/legal'&&method==='GET')return json({documents:env.LEGAL,version:TERMS_VERSION,age:18});
  if(path==='/api/legal/notice'&&method==='POST'){if(!auth&&env.JOURSTORY_VISITOR_NOTICES!=='1')return err('Online notices are not yet open to nonmembers. Contact jourhelp@icloud.com.',403);return handleLegalNotice(request,env,auth);}
+ if(path==='/api/legal/contact'&&method==='POST'){if(!auth&&env.JOURSTORY_VISITOR_NOTICES!=='1')return err('Online contact is temporarily unavailable. Email jourhelp@icloud.com.',403);return handleLegalNotice(request,env,auth,true);}
  if(path==='/api/legal/notice-status'&&method==='POST'){
   if(!env.DB||!isTrustedWrite(request,env))return err('Use the JourStory reporting page.',403);
   const d=await body(request),ref=d.reference,email=typeof d.email==='string'?d.email.trim().toLowerCase():'';
@@ -225,7 +227,7 @@ export async function handler(request,env,identity=null){
   const profile={...publicProfile(me),accepted_version:me.accepted_version,accepted_at:me.accepted_at,age_confirmed:!!me.age_confirmed,avatar:me.avatar_key?'/media/avatar/'+id:null};
   const posts=await rows(db,'SELECT id,body,alt,created,hidden,(image_key IS NOT NULL) AS has_image FROM posts WHERE author=?',id);
   const stories=await rows(db,'SELECT id,body,alt,created,expires,hidden,(image_key IS NOT NULL) AS has_image FROM stories WHERE author=? AND expires>?',id,now());
-  return json({exported:new Date().toISOString(),profile,posts:posts.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/'+p.id:null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,body,created,hidden FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account. Expired and hidden media are not available through these links; contact the privacy contact for a complete copy when applicable.'});
+  return json({exported:new Date().toISOString(),profile,posts:posts.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/'+p.id:null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,body,created,hidden FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,kind,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account. Expired and hidden media are not available through these links; contact the privacy contact for a complete copy when applicable.'});
  }
  if(!['/api/account','/api/safety'].includes(path)&&!path.startsWith('/api/appeal/')&&!accepted(me)){
   let ownMedia=false;
@@ -365,11 +367,11 @@ export async function handler(request,env,identity=null){
   await run(db,'UPDATE moderation_actions SET appeal_status=? WHERE id=?',d.action+': '+reason,aid);
   return json({ok:true});
  }
- if(path==='/api/moderation/legal-notices'&&method==='GET'&&admin)return json({notices:await rows(db,"SELECT id,name,email,location,explanation,anonymous_exception,created,status,resolution,reviewed,receipt_sent_at,decision_sent_at FROM legal_notices ORDER BY CASE WHEN email<>'' AND receipt_sent_at IS NULL THEN 0 WHEN status IN ('open','escalated') THEN 1 WHEN email<>'' AND decision_sent_at IS NULL THEN 2 ELSE 3 END,created DESC LIMIT 100")});
+ if(path==='/api/moderation/legal-notices'&&method==='GET'&&admin)return json({notices:await rows(db,`SELECT id,kind,name,email,location,explanation,anonymous_exception,created,status,resolution,reviewed,receipt_sent_at,decision_sent_at FROM legal_notices WHERE ${url.searchParams.get('kind')==='contact'?"kind<>'illegal-content'":"kind='illegal-content'"} ORDER BY CASE WHEN email<>'' AND receipt_sent_at IS NULL THEN 0 WHEN status IN ('open','escalated') THEN 1 WHEN email<>'' AND decision_sent_at IS NULL THEN 2 ELSE 3 END,created DESC LIMIT 100`)});
  if(path==='/api/moderation/notice-dispatch'&&method==='POST'&&admin){const d=await body(request);if(!validId(d.id)||!['receipt','decision'].includes(d.kind))return err('Choose a notice and the email you actually sent.');const n=await first(db,'SELECT email,status,resolution FROM legal_notices WHERE id=?',d.id);if(!n||!n.email||(d.kind==='decision'&&!n.resolution))return err('This dispatch cannot be recorded yet.');await run(db,'UPDATE legal_notices SET '+(d.kind==='receipt'?'receipt_sent_at':'decision_sent_at')+'=? WHERE id=?',now(),d.id);return json({ok:true});}
  if(path.startsWith('/api/moderation/legal-notice/')&&method==='POST'&&admin){
-  const nid=path.split('/').pop(),d=await body(request),reason=safeText(d.reason,1200),n=await first(db,'SELECT id FROM legal_notices WHERE id=?',nid);if(!n||!reason||!['dismissed','actioned','escalated'].includes(d.action))return err('Record the decision and reasons.');
-  if(d.hide===true){const tables={post:'posts',comment:'comments',story:'stories'},table=tables[d.targetType],basis=safeText(d.basis,300);if(!table||!validId(d.targetId)||!basis||d.action!=='actioned')return err('To hide content, identify the exact item and legal or rule basis.');const item=await first(db,'SELECT author FROM '+table+' WHERE id=?',d.targetId);if(!item)return err('Content not found. Check its ID.');await run(db,'UPDATE '+table+' SET hidden=1 WHERE id=?',d.targetId);await recordModeration(db,{recipient:item.author,type:d.targetType,target:d.targetId,reason,basis,action:'Content hidden by human moderator following an illegal-content notice'});}
+  const nid=path.split('/').pop(),d=await body(request),reason=safeText(d.reason,1200),n=await first(db,'SELECT id,kind FROM legal_notices WHERE id=?',nid);if(!n||!reason||!['dismissed','actioned','escalated'].includes(d.action))return err('Record the decision and reasons.');
+  if(d.hide===true){if(n.kind!=='illegal-content')return err('Use the separate illegal-content notice or moderation queue to restrict content.');const tables={post:'posts',comment:'comments',story:'stories'},table=tables[d.targetType],basis=safeText(d.basis,300);if(!table||!validId(d.targetId)||!basis||d.action!=='actioned')return err('To hide content, identify the exact item and legal or rule basis.');const item=await first(db,'SELECT author FROM '+table+' WHERE id=?',d.targetId);if(!item)return err('Content not found. Check its ID.');await run(db,'UPDATE '+table+' SET hidden=1 WHERE id=?',d.targetId);await recordModeration(db,{recipient:item.author,type:d.targetType,target:d.targetId,reason,basis,action:'Content hidden by human moderator following an illegal-content notice'});}
   await run(db,'UPDATE legal_notices SET status=?,resolution=?,reviewed=?,decision_sent_at=NULL WHERE id=?',d.action,reason,now(),nid);return json({ok:true});
  }
  if(path==='/api/moderation/suspensions'&&method==='GET'&&admin)return json({suspensions:await rows(db,'SELECT ms.profile_id,ms.reason,ms.basis,ms.created,p.handle,p.display_name FROM member_suspensions ms JOIN profiles p ON p.id=ms.profile_id ORDER BY ms.created DESC LIMIT 100')});
