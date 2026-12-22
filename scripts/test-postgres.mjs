@@ -11,7 +11,7 @@ async function request(path,auth=null,method='GET',data,moreHeaders={}){
 }
 const ok=async(...args)=>{const r=await request(...args);assert.ok(r.status<300,JSON.stringify(r));return r.data};
 assert.equal((await ok('/api/me')).signedIn,false);
-const terms={ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,version:'2026-12-22-privacy-3'};
+const terms={ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,version:'2026-12-22-private-4'};
 assert.equal((await request('/api/profile','u1','POST',{handle:'alice',display_name:'Alice',version:terms.version})).status,400);
 assert.equal((await request('/api/profile','u1','POST',{handle:'alice',display_name:'Alice',...terms,version:'old'})).status,409);
 assert.equal((await ok('/api/legal')).age,18);
@@ -20,7 +20,20 @@ assert.equal((await request('/api/profile','u1','POST',{handle:'alice',display_n
 const a=await ok('/api/profile','u1','POST',{handle:'alice',display_name:'Alice',bio:'A friendly developer',color:'rose',...terms});assert.equal(a.admin,true);assert.ok(!a.profile.auth_id);
 const b=await ok('/api/profile','u2','POST',{handle:'bob',display_name:'Bob',bio:'Book lover',color:'sage',...terms});assert.equal(b.admin,false);
 assert.equal((await request('/api/profile','u3','POST',{handle:'alice',display_name:'Other',...terms})).status,409);
-const p=await ok('/api/posts','u1','POST',{text:'Hello JourStory!'});assert.equal((await ok('/api/feed','u2')).posts[0].body,'Hello JourStory!');
+const p=await ok('/api/posts','u1','POST',{text:'Hello JourStory!'});
+assert.equal((await ok('/api/feed','u2')).posts.length,0);
+assert.equal((await request('/api/post/'+p.id,'u2')).status,404);
+assert.equal((await ok('/api/person/'+a.profile.id,'u2')).profile.private,true);
+assert.equal((await ok('/api/explore?q=Alice','u2')).people[0].private,true);
+assert.equal((await ok('/api/explore?q=friendly','u2')).people.length,0);
+async function connect(from,to,targetId,requesterId){
+ const requestResult=await ok('/api/follow/'+targetId,from,'POST',{active:true});assert.equal(requestResult.requested,true);
+ assert.ok((await ok('/api/connections',to)).incoming.some(r=>r.id===requesterId));
+ await ok('/api/connection/'+requesterId,to,'POST',{action:'approve'});
+}
+await connect('u2','u1',a.profile.id,b.profile.id);
+await connect('u1','u2',b.profile.id,a.profile.id);
+assert.equal((await ok('/api/feed','u2')).posts[0].body,'Hello JourStory!');
 assert.equal((await request('/api/post/'+p.id,'u2','DELETE')).status,403);
 await ok('/api/follow/'+a.profile.id,'u2','POST',{active:true});assert.equal((await ok('/api/feed?mode=following','u2')).posts.length,1);
 await ok('/api/post/'+p.id+'/like','u2','POST',{active:true});
@@ -45,10 +58,44 @@ const reports=(await ok('/api/moderation','u1')).reports;assert.equal(reports.le
 await ok('/api/moderation/'+reports[0].id,'u1','POST',{action:'hide',reason:'Testing a clear moderation decision',basis:'Test community rule'});
 assert.equal((await request('/media/'+photo.id,'u1')).status,404);
 await ok('/api/block/'+b.profile.id,'u1','POST',{active:true});assert.equal((await ok('/api/feed','u2')).posts.length,0);assert.equal((await request('/api/person/'+b.profile.id,'u1')).status,404);
-await ok('/api/block/'+b.profile.id,'u1','POST',{active:false});assert.equal((await ok('/api/feed','u2')).posts.length,1);
+await ok('/api/block/'+b.profile.id,'u1','POST',{active:false});assert.equal((await ok('/api/feed','u2')).posts.length,0);await connect('u2','u1',a.profile.id,b.profile.id);await connect('u1','u2',b.profile.id,a.profile.id);assert.equal((await ok('/api/feed','u2')).posts.length,1);
 // A member can make a voluntary privacy break without losing their rights or allowing them to override moderation.
 assert.equal((await request('/api/posts','u2','POST',{text:'Unreviewed',privacyReviewed:false})).status,400);
 assert.equal((await request('/api/post/'+p.id+'/comments','u2','POST',{text:'Unreviewed',privacyReviewed:false})).status,400);
+const c=await ok('/api/profile','u3','POST',{handle:'charlie',display_name:'Charlie private',bio:'secret profile text',...terms});
+assert.equal((await ok('/api/person/'+b.profile.id,'u3')).profile.display_name,'bob');
+assert.equal((await ok('/api/person/'+b.profile.id,'u3')).profile.bio,'');
+assert.equal((await ok('/api/explore?q=secret profile text','u2')).people.length,0);
+assert.equal((await request('/api/connection/'+b.profile.id,'u3','POST',{action:'approve'})).status,404);
+await ok('/api/follow/'+a.profile.id,'u3','POST',{active:true});
+assert.equal((await request('/api/post/'+p.id,'u3')).status,404);
+await ok('/api/connection/'+c.profile.id,'u1','POST',{action:'approve'});
+assert.equal((await ok('/api/post/'+p.id,'u3')).post.id,p.id);
+assert.equal((await ok('/api/post/'+p.id+'/comments','u3')).comments.length,0);
+await ok('/api/avatar','u1','POST',{photo:png});
+const revPost=await ok('/api/posts','u1','POST',{photo:png,alt:'Synthetic private photo'});
+const revStory=await ok('/api/stories','u1','POST',{photo:png,alt:'Synthetic private story'});
+for(const path of ['/media/avatar/'+a.profile.id,'/media/'+revPost.id,'/media/story/'+revStory.id]){
+ assert.equal((await request(path,'u3')).type,'image/png');
+ assert.equal((await request(path)).status,401);
+}
+assert.equal((await ok('/api/person/'+a.profile.id,'u3')).profile.private,false);
+await ok('/api/post/'+revPost.id+'/save','u3','POST',{active:true});
+await ok('/api/connection/'+c.profile.id,'u1','POST',{action:'remove'});
+assert.equal((await request('/api/post/'+p.id,'u3')).status,404);
+assert.equal((await ok('/api/person/'+a.profile.id,'u3')).profile.private,true);
+assert.equal((await ok('/api/feed?mode=saved','u3')).posts.length,0);
+assert.equal((await ok('/api/stories','u3')).stories.length,0);
+for(const path of ['/media/avatar/'+a.profile.id,'/media/'+revPost.id,'/media/story/'+revStory.id])assert.equal((await request(path,'u3')).status,404);
+await ok('/api/avatar','u1','POST',{photo:null});await ok('/api/post/'+revPost.id,'u1','DELETE');await ok('/api/story/'+revStory.id,'u1','DELETE');
+await ok('/api/follow/'+a.profile.id,'u3','POST',{active:true});
+await ok('/api/connection/'+c.profile.id,'u1','POST',{action:'decline'});
+assert.equal((await ok('/api/connections','u3')).outgoing.length,0);
+await ok('/api/follow/'+a.profile.id,'u3','POST',{active:true});
+await ok('/api/follow/'+a.profile.id,'u3','POST',{active:false});
+assert.equal((await ok('/api/connections','u1')).incoming.length,0);
+
+await ok('/api/account','u3','DELETE',{confirm:'DELETE'});
 const pausePost=await ok('/api/posts','u2','POST',{text:'Synthetic pause photo',photo:png,alt:'Tiny synthetic photo'});
 const beforePause=await ok('/api/export','u2');assert.equal(beforePause.account.email,'u2@example.test');
 const privateExport=beforePause.posts.find(x=>x.id===pausePost.id).media;assert.equal((await request(privateExport,'u1')).status,404);assert.equal((await request(privateExport,'u2')).type,'image/png');
@@ -82,6 +129,23 @@ await ok('/api/moderation/pilot-mode','u1','POST',{mode:'closed'});
 await ok('/api/moderation/invites','u1','POST',{action:'revoke',email:'qa-invite@example.test'});
 assert.equal((await ok('/api/moderation/invites','u1')).mode,'closed');
 assert.equal((await ok('/api/moderation/invites','u1')).invites.length,0);
+const checks={mode:'public',reviewed:true,monitoring:true,adultOnly:true,providerReview:true,riskReview:true};
+env.JOURSTORY_INSTANT_AVAILABLE=true;
+assert.equal((await request('/api/moderation/pilot-mode','u2','POST',checks)).status,404);
+assert.equal((await request('/api/moderation/pilot-mode','u1','POST',{...checks,riskReview:false})).status,400);
+await ok('/api/moderation/pilot-mode','u1','POST',checks);
+assert.equal((await ok('/api/moderation/invites','u1')).mode,'public');
+await ok('/api/moderation/community-pause','u1','POST',{active:true});
+env.JOURSTORY_COMMUNITY_PAUSED=true;
+assert.equal((await ok('/api/moderation/invites','u1')).mode,'closed');
+assert.equal((await request('/api/feed','u2')).status,503);
+assert.equal((await ok('/api/export','u2')).profile.handle,'bob');
+assert.equal((await ok('/api/me','u2')).communityPaused,true);
+await ok('/api/moderation/community-pause','u1','POST',{active:false});
+env.JOURSTORY_COMMUNITY_PAUSED=false;
+assert.equal((await ok('/api/moderation/invites','u1')).mode,'closed');
+env.JOURSTORY_INSTANT_AVAILABLE=false;
+
 // Existing account policy gate; rights remain available.
 await env.pg.query("UPDATE profiles SET age_confirmed=0,accepted_version=NULL WHERE auth_id=$1",['u2']);
 assert.equal((await ok('/api/me','u2')).termsRequired,true);
@@ -191,4 +255,4 @@ assert.equal((await ok('/api/me','u2')).suspension,null);
 assert.equal((await ok('/api/export','new-visitor')).profile,null);
 assert.equal((await ok('/api/account','new-visitor','DELETE',{confirm:'DELETE'})).authDeletionRequired,true);
 await ok('/api/account','u2','DELETE',{confirm:'DELETE'});assert.equal((await ok('/api/me','u2')).profile,null);await ok('/api/maintenance','u1','POST');assert.equal(env.objects.size,0);assert.equal((await ok('/api/feed','u1')).posts[0].likes,0);
-console.log('Verified actual PostgreSQL schema and independent backend logic; verified identity, unique usernames, per-account ownership, feeds, follows, likes, comments, bookmarks, media, activity, search, blocking, moderation, deletion, age and terms gates, private notices, appeal decisions, avatar removal 24-hour expiry, storage outage retry, old orphan removal, owner-only maintenance, and scheduled handler.');
+console.log('Verified actual PostgreSQL schema, private-by-default follows, direct media and revocation and independent backend logic; verified identity, unique usernames, per-account ownership, feeds, follows, likes, comments, bookmarks, media, activity, search, blocking, moderation, deletion, age and terms gates, private notices, appeal decisions, avatar removal 24-hour expiry, storage outage retry, old orphan removal, owner-only maintenance, and scheduled handler.');

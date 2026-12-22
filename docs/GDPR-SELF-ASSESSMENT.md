@@ -83,3 +83,6 @@ Only the controller can make and record the real operational decision, not a sof
 - Monthly: review stale data retention, unused accounts, pending reports, invitations, provider terms/usage, security updates, and whether actual activity still matches the assessment. Record corrective action privately. Reassess before expanding.
 
 No outside legal service was contacted, paid subscriptions added, or acceptance of legal advice assumed. The Dutch ACM's self-check indicates DSA does not apply under the stated wholly non-commercial model; keep existing safety measures voluntarily and reevaluate before monetization. This guide deliberately doesn't promise that any site is risk-free or legally certified. Ordinary mandatory duties, including privacy rights and incident notification, still apply.
+
+### Later scope note
+The owner selected a possible instant-registration configuration. The separately scoped [instant-registration assessment](INSTANT-SIGNUP-ASSESSMENT.md) is a draft with outstanding release gates. This original selected-adult assessment does not authorize that wider audience.
