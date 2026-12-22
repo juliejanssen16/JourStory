@@ -15,6 +15,7 @@ function dmView(d){
  (d.available&&d.enabled?'<section class="panel dm-inbox"><h2>Mutual connections</h2><p>Both people must turn on messages. Choose a friend to open your chat.</p>'+'<div id="dm-inbox-list">'+dmInboxRows(d)+'</div>'+'</section>':'');
 }
 async function dmRead(chat){
+ if(document.hidden||state.view!=='messages'||dmPeerId!==chat.peer.id)return;
  const ids=chat.messages.filter(m=>m.author!==state.me.id&&!m.seen).map(m=>m.id);
  if(ids.length)try{await api('/dm/'+chat.peer.id+'/read','POST',{ids})}catch{}
 }
@@ -37,9 +38,9 @@ function dmReactionButtons(mid,reactions=[],all=false){
 function dmReactionMarkup(mid,reactions=[]){
  return '<div class="dm-reaction-wrap" data-mid="'+e(mid)+'"><div class="dm-react-counts">'+dmReactionButtons(mid,reactions)+'</div><button type="button" class="text-button dm-react-toggle" data-action="dm-react-toggle" data-id="'+e(mid)+'" aria-expanded="false">☺ React</button><div class="dm-react-picker" role="group" aria-label="Choose emoji reaction" hidden>'+dmReactionButtons(mid,reactions,true)+'</div></div>';
 }
-const dmSignature=items=>JSON.stringify(items.map(m=>[m.id,m.author,m.body,m.gif_id,m.created,m.reactions||[]]));
+const dmSignature=items=>JSON.stringify(items.map(m=>[m.id,m.author,m.body,m.gif_id,m.created,m.author===state.me?.id?!!m.seen:false,m.reactions||[]]));
 function dmThreadMarkup(items){
- return items.length?items.map(m=>'<article class="dm-message '+(m.author===state.me.id?'mine':'theirs')+'" data-message-id="'+e(m.id)+'"><div class="dm-bubble">'+(m.body?'<p>'+e(m.body)+'</p>':'')+(m.gif_id?gifMarkup(m.gif_id):'')+'<small>'+e(new Date(m.created).toLocaleString())+'</small></div>'+dmReactionMarkup(m.id,m.reactions)+'<div class="dm-msg-actions">'+(m.author!==state.me.id?'<button class="text-button" type="button" data-action="dm-report" data-id="'+e(m.id)+'">Report</button>':'')+'<button class="text-button" type="button" data-action="dm-delete" data-id="'+e(m.id)+'" aria-label="Delete message for both people">Delete</button></div></article>').join(''):'<div class="dm-empty"><h3>Say hello ♡</h3><p>No messages in this chat yet.</p></div>';
+ return items.length?items.map(m=>'<article class="dm-message '+(m.author===state.me.id?'mine':'theirs')+'" data-message-id="'+e(m.id)+'"><div class="dm-bubble">'+(m.body?'<p>'+e(m.body)+'</p>':'')+(m.gif_id?gifMarkup(m.gif_id):'')+'<small>'+e(new Date(m.created).toLocaleString())+(m.author===state.me.id?' <span class="dm-read-label" aria-label="'+(m.seen?'Seen by recipient':'Sent')+'">'+(m.seen?'✓✓ Seen':'✓ Sent')+'</span>':'')+'</small></div>'+dmReactionMarkup(m.id,m.reactions)+'<div class="dm-msg-actions">'+(m.author!==state.me.id?'<button class="text-button" type="button" data-action="dm-report" data-id="'+e(m.id)+'">Report</button>':'')+'<button class="text-button" type="button" data-action="dm-delete" data-id="'+e(m.id)+'" aria-label="Delete message for both people">Delete</button></div></article>').join(''):'<div class="dm-empty"><h3>Say hello ♡</h3><p>No messages in this chat yet.</p></div>';
 }
 function dmConversation(chat){
  const p=chat.peer,items=chat.messages,peer=p.id;

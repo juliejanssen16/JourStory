@@ -171,3 +171,30 @@ main :is(.handle,.comment-author,.relationship-partner) {text-align:start}
 }
 /* Dialog bounds use the dynamic viewport where available, including landscape. */
 dialog,#cookie-dialog {max-inline-size:calc(100vw - 20px);max-block-size:calc(100vh - 26px);max-block-size:calc(100dvh - 26px);overflow:auto;overscroll-behavior:contain}
+
+/* Composer controls: the initially empty GIF-selection node must not reserve a
+   grid row. Match both media toggles' height and keep their top edges aligned. */
+.compose-assists {align-items:flex-start}
+.compose-assists>.emoji-control,.compose-assists>.gif-control {margin:0;align-self:flex-start;min-inline-size:0}
+.compose-assists>.gif-control {display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+.compose-assists>.gif-control>.gif-toggle {order:-1}
+.gif-control>[data-gif-selection]:empty {display:none}
+.compose-assists>.gif-control>[data-gif-selection],.compose-assists>.gif-control>.gif-picker {align-self:stretch;inline-size:100%}
+.compose-assists :is(.emoji-toggle,.gif-toggle) {display:inline-flex;align-items:center;justify-content:center;min-block-size:44px;padding:8px 13px;font-size:.84rem;font-weight:700;line-height:1.35;white-space:normal;text-align:center}
+/* The generic composer label rule uses display:block. Override it explicitly so
+   even a bare text node after the checkbox is an independent wrapping column. */
+label.sharing-check,.compose-main label.sharing-check {display:grid;grid-template-columns:20px minmax(0,1fr);align-items:start;column-gap:9px;min-inline-size:0;max-inline-size:100%;line-height:1.5;text-align:start;font-weight:500;color:var(--muted);overflow-wrap:anywhere}
+label.sharing-check>input[type=checkbox] {inline-size:20px;block-size:20px;min-inline-size:20px;max-inline-size:20px;margin:2px 0 0;align-self:start}
+
+/* Sent stickers are the actual post/comment/message media, not picker tiles or
+   selection previews. Let their natural wide ratio grow without a 150px cap. */
+.post>.gif-media:not(.gif-cover) {inline-size:min(calc(100% - 36px),480px);max-inline-size:calc(100% - 36px);justify-items:start}
+.comment-content>.gif-media:not(.gif-cover) {inline-size:min(100%,320px);max-inline-size:100%}
+.dm-bubble>.gif-media:not(.gif-cover) {inline-size:350px;max-inline-size:100%}
+.dm-message:has(>.dm-bubble>.gif-media:not(.gif-cover)) {inline-size:min(100%,378px)}
+.dm-message:has(>.dm-bubble>.gif-media:not(.gif-cover))>.dm-bubble {inline-size:100%;max-inline-size:100%}
+.post>.gif-media:not(.gif-cover)>img,.comment-content>.gif-media:not(.gif-cover)>img,.dm-bubble>.gif-media:not(.gif-cover)>img {inline-size:100%;block-size:auto;max-block-size:none;object-fit:contain}
+.gif-control .gif-media:not(.gif-cover) {max-inline-size:min(100%,220px)}
+@media (max-width:650px) {
+  .post>.gif-media:not(.gif-cover) {margin-inline:13px;inline-size:min(calc(100% - 26px),480px);max-inline-size:calc(100% - 26px)}
+}

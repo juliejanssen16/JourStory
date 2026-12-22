@@ -1,0 +1,12 @@
+import vm from 'node:vm';import fs from 'node:fs';import assert from 'node:assert/strict';
+const handlers={},context={document:{querySelector(){return{}},addEventListener(k,f){(handlers[k]??=[]).push(f)}},window:{},setInterval(){},setTimeout(){},clearTimeout(){},JSAuth:{}};vm.createContext(context);
+for(const f of ['gif-catalog.js','gif-ui.js','emoji-ui.js','receipt-ui.js','dm-ui.js','client.js'])vm.runInContext(fs.readFileSync('web/'+f,'utf8').replace(/\ninit\(\);\s*$/,''),context);
+vm.runInContext("state.me={id:'a',display_name:'Owner',receipt_opt_in:false}",context);
+const item={id:'post',author:'a',display_name:'Owner',handle:'owner',created:Date.now(),likes:0,comments:0,view_count:3};
+assert.match(context.postCard(item),/data-action="receipt-viewers"[^>]+>👁 3 views/);assert.doesNotMatch(context.postCard(item),/data-receipt-post=/);
+const other=context.postCard({...item,author:'b'});assert.match(other,/data-receipt-post="post"/);assert.doesNotMatch(other,/data-action="receipt-viewers"/);assert.doesNotMatch(other,/3 views/);
+assert.match(context.receiptSettingRow(),/Off/);assert.match(context.receiptConsentText(),/author/);assert.match(context.receiptConsentText(),/global/);assert.match(context.receiptConsentText(),/not prove/);
+const m={id:'m',author:'a',body:'Hi',created:Date.now(),seen:true};assert.match(context.dmThreadMarkup([m]),/✓✓ Seen/);assert.match(context.dmThreadMarkup([{...m,seen:false}]),/✓ Sent/);assert.doesNotMatch(context.dmThreadMarkup([{...m,author:'b'}]),/dm-read-label/);
+assert.notEqual(vm.runInContext("dmSignature([{id:'m',author:'a',seen:true}])",context),vm.runInContext("dmSignature([{id:'m',author:'a',seen:false}])",context));
+assert.equal(vm.runInContext('optionalReceiptsAvailable()',context),false);vm.runInContext('state.me.receipt_opt_in=true;state.termsRequired=false',context);assert.equal(vm.runInContext('optionalReceiptsAvailable()',context),true);assert.match(context.viewReceiptButton('story',{id:'story',view_count:1}),/1 view<\/button>/);
+console.log('Verified author-only counts and buttons, consent copy, default-off recording and sender-only live seen labels.');
