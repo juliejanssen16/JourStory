@@ -1,0 +1,50 @@
+name: JourStory retention maintenance
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */6 * * *'
+permissions:
+  id-token: write
+  contents: read
+concurrency:
+  group: jourstory-production-retention
+  cancel-in-progress: false
+jobs:
+  cleanup:
+    # Deliberately dormant until the owner enables the exact verified public domain.
+    if: vars.JOURSTORY_MAINTENANCE_URL == 'https://jourstory.nl/api/maintenance-job'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Run due-only cleanup with short-lived workflow identity
+        env:
+          MAINTENANCE_URL: ${{ vars.JOURSTORY_MAINTENANCE_URL }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json, os, sys, urllib.parse, urllib.request
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+          opener=urllib.request.build_opener(NoRedirect())
+          target=os.environ['MAINTENANCE_URL']
+          if target!='https://jourstory.nl/api/maintenance-job':
+              raise SystemExit('Unexpected maintenance destination')
+          u=os.environ['ACTIONS_ID_TOKEN_REQUEST_URL']
+          u+=('&' if '?' in u else '?')+urllib.parse.urlencode({'audience':'urn:jourstory:retention-maintenance'})
+          try:
+              with opener.open(urllib.request.Request(u,headers={'Authorization':'Bearer '+os.environ['ACTIONS_ID_TOKEN_REQUEST_TOKEN'],'Accept':'application/json'}),timeout=30) as resp:
+                  token=json.load(resp)['value']
+              req=urllib.request.Request(target,data=b'{}',method='POST',headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
+              with opener.open(req,timeout=60) as resp:
+                  result=json.load(resp)
+              if result.get('ok') is not True or result.get('errors')!=0:
+                  raise SystemExit('Cleanup result needs attention')
+              if result.get('busy'):
+                  print('A recent or concurrent cleanup already holds the lease.')
+              else:
+                  print('Cleanup completed; queued media remaining:',int(result.get('pending',0)))
+          except Exception as exc:
+              print('Maintenance request failed:',type(exc).__name__)
+              sys.exit(1)
+          PY

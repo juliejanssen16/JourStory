@@ -26,8 +26,11 @@ function chooseCookieStorage(choice){
  if(choice==='necessary')clearOptionalStorage();
  try{localStorage.removeItem(COOKIE_CHOICE_KEY);localStorage.setItem(COOKIE_CHOICE_KEY,JSON.stringify({choice,at:Date.now()}));cookiePersisted=true}catch{clearOptionalStorage()}
  if(choice==='comfort'&&cookiePersisted)saveComfortPreference();
+ updateCookieLabels();
  return cookiePersisted;
 }
+function currentCookieLabel(){return cookieChoice==='comfort'?'Comfort saving allowed':cookieChoice==='necessary'?'Essential only':'Optional saving off (no choice yet)'}
+function updateCookieLabels(){document.querySelectorAll?.('[data-cookie-status]').forEach(n=>{n.textContent=currentCookieLabel()})}
 function cookieStatus(){
  const c=COOKIE_COPY[cookieLang];return c[cookieChoice||'none']+(cookieChoice&&!cookiePersisted?' · '+c.temporary:'');
 }

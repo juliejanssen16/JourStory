@@ -6,6 +6,6 @@
     "build": "bash scripts/build.sh",
     "validate": "node scripts/validate-artifact.mjs",
     "dev": "node scripts/preview.mjs",
-    "test": "bash scripts/build.sh && node scripts/test.mjs && node scripts/storage-test.mjs"
+    "test": "bash scripts/build.sh && node scripts/test.mjs && node scripts/storage-test.mjs && node scripts/maintenance-auth-test.mjs"
   }
 }

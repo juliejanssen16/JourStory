@@ -67,3 +67,11 @@
 .cookie-details{font-size:.78rem;line-height:1.5}
 @media(max-width:380px){.cookie-dialog-inner{padding:17px;gap:11px}.cookie-kicker{gap:6px;letter-spacing:0}.cookie-actions{grid-template-columns:1fr}#cookie-title{font-size:1.42rem}}
 @media(prefers-reduced-motion:reduce){#cookie-dialog *{transition:none!important}}
+
+.cookie-quick{min-height:44px;padding:8px 13px;border:1px solid var(--edge);background:#fff;color:var(--rose-dark);border-radius:11px;font-size:.81rem;font-weight:720;white-space:nowrap;transition:background .18s}
+.cookie-quick:hover{background:var(--soft)}
+.desktop-cookie-quick{align-self:flex-start;margin-left:10px}
+.mobile-header-actions{display:flex;align-items:center;gap:4px;flex-shrink:0}
+.settings-cookie-actions{display:flex;flex-direction:column;gap:7px;flex:0 0 auto}
+.settings-cookie-actions button{white-space:normal;min-height:44px;font-size:.8rem}
+@media(max-width:480px){.settings-item:has(.settings-cookie-actions){align-items:stretch;flex-direction:column}.settings-cookie-actions{display:grid;grid-template-columns:1fr 1fr}.cookie-quick{font-size:.73rem;padding:8px 10px}.mobile-header .icon-btn{width:37px}.mobile-header .brand{gap:7px}}

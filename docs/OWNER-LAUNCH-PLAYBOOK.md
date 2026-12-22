@@ -88,3 +88,27 @@ Record date, pass/fail, evidence (no real personal data) and next action for eac
 7. Inspect cookies, local storage and authentication in actual signed-out/signed-in sessions. No optional setting before consent; withdrawal works. Identify provider cookies and lifetimes.
 8. Confirm real background job invocations while the site is idle, check results, address errors and test alerting. A local scheduled-handler invocation alone is insufficient.
 9. Confirm owner status and contact routes, finalize dual-language notices and retention information using verified data, review DSA applicability, DPIA and legal safeguards. Only then consider a controlled real-data beta and eventual public launch.
+
+## Release controls and background retention (v5)
+The production app now defaults to closed registration even if the Site's sharing setting is changed. Existing members and the already established administrator remain able to sign in. The native Site remains owner-private until an explicit, reviewed audience change. A public landing page with registration closed can be reviewed separately; it is not an open social-network release.
+
+### Private beta cleanup
+- The private service endpoint is only enabled while the entire Site is confirmed owner-private by the platform and new registration is disabled. The authorized scheduled maintenance task must verify those conditions on each run and use the fresh Sites service credential only with the exact Site. The credential is never included in source, a task prompt, a public workflow or browser code.
+- The maintenance endpoint performs due-only cleanup, with bounded scanning, an atomic lease and a minimum interval for service requests. It returns counts, never reports' text, personal identifiers or object keys. It can notify the owner when there are unreconciled reports/appeals or repeated cleanup errors.
+- Before changing Site audience or allowing new registrations, disable JOURSTORY_PRIVATE_CLEANUP, redeploy, and verify the private-only maintenance route is denied. Stop the private automation. Do not rely on the private Site gateway once sharing becomes public.
+
+### Public production cleanup (prepared, not enabled by default)
+The GitHub workflow `.github/workflows/retention-maintenance.yml` is dormant until the repository variable JOURSTORY_MAINTENANCE_URL equals the exact public endpoint https://jourstory.nl/api/maintenance-job. It requests a short-lived GitHub OIDC identity; the Worker verifies its cryptographic signature against GitHub's official keys and restricts repository ID, owner ID, specific main-branch workflow, audience, issuer, expiration and allowed event. Public maintenance also requires JOURSTORY_PUBLIC_CLEANUP=1. It returns aggregate results only. Tests verify rejection of forged signatures/wrong repository, branch, identity and expired tokens. No shared long-lived key is stored in GitHub or source.
+
+Prior to opening registration, confirm the public custom domain, verify delivery of actual signed workflow calls (and error monitoring), and watch for delays or the documented [GitHub schedule inactivity limit](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule). Public repository schedules can be disabled after 60 days without activity; maintain a separate alert and replacement schedule/host if necessary. A passing local JWT test does not establish a working public schedule.
+
+### Owner's practical launch checklist
+- [x] Personal operator identified and contact selected.
+- [x] Age gate, clear cookie/storage choice with direct withdrawal, sign-in explanation, owner-only moderation and privacy controls.
+- [x] Registration lock; verified synthetic rejection of new accounts when closed.
+- [x] Retryable media deletion and orphan detection tests; authenticate and bound cleanup.
+- [ ] Verify periodic private cleanup arrives unattended and record the time; migrate to verified public cleanup before changing registration.
+- [ ] Confirm the owner can monitor the designated email and moderation queue; exercise nonmember reporting, receipt and decision delivery and review. Draft buttons help prepare messages, never send them automatically.
+- [ ] Document actual provider cookies/retention and international transfers; complete risk/legal review, determine disclosures and business/DSA applicability and any required address/other contact route.
+- [ ] Review security with independent personnel, complete DPIA screening and any required DPIA, and test restricted launch with synthetic accounts before accepting real members.
+- [ ] Explicit owner decision to open registration only after the remaining applicable launch checks are done.

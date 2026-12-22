@@ -107,5 +107,22 @@ assert.ok(!env.objects.has(oldOrphan));assert.ok(!env.objects.has('posts/'+retry
 const cleanup=await ok('/api/maintenance','u1');assert.ok(cleanup.last_success&&cleanup.pending===0);
 await ok('/api/post/'+photo.id,'u2','DELETE');assert.ok(!env.objects.has('posts/'+photo.id));
 await env.BUCKET.delete([freshOrphan,unknown]);
+// Production release lock and private-only service authorization.
+env.JOURSTORY_OPEN_REGISTRATION='0';
+assert.equal((await ok('/api/me','new-visitor')).registrationOpen,false);
+assert.equal((await request('/api/profile','new-visitor','POST',{handle:'stranger',display_name:'Uninvited',...terms})).status,403);
+assert.equal((await ok('/api/me','u1')).profile.handle,'alice');
+assert.equal((await request('/api/maintenance-job',null,'POST',{}, {origin:'', 'x-jourstory-service-maintenance':'1'})).status,403);
+env.JOURSTORY_PRIVATE_CLEANUP='1';env.JOURSTORY_PRIVATE_ORIGIN='https://jourstory.test';
+assert.equal((await request('/api/maintenance-job',null,'POST',{}, {'x-jourstory-service-maintenance':'1'})).status,403); // browser Origin denied
+assert.equal((await request('/api/maintenance-job','u2','POST',{}, {origin:'','x-jourstory-service-maintenance':'1'})).status,403);
+env.sqlite.prepare('UPDATE retention_state SET last_run=NULL WHERE slot=1').run();
+const privateReq=new Request('https://jourstory.test/api/maintenance-job',{method:'POST',headers:{'x-jourstory-service-maintenance':'1'}});
+const privateRes=await worker.fetch(privateReq,env,{});
+assert.equal(privateRes.status,200);assert.equal((await privateRes.json()).ok,true);
+assert.equal((await ok('/api/maintenance','u1')).last_source,'private-service');
+const deniedRes=await worker.fetch(new Request('https://other.example.test/api/maintenance-job',{method:'POST',headers:{'x-jourstory-service-maintenance':'1'}}),env,{});assert.equal(deniedRes.status,403);
+env.JOURSTORY_PRIVATE_CLEANUP='0';env.JOURSTORY_PUBLIC_CLEANUP='1';
+assert.equal((await worker.fetch(new Request('https://jourstory.test/api/maintenance-job',{method:'POST',headers:{authorization:'Bearer invalid'}}),env,{})).status,403);
 await ok('/api/account','u2','DELETE',{confirm:'DELETE'});assert.equal((await ok('/api/me','u2')).profile,null);assert.equal(env.objects.size,0);assert.equal((await ok('/api/feed','u1')).posts[0].likes,0);
 console.log('Verified identity, unique usernames, per-account ownership, feeds, follows, likes, comments, bookmarks, media, activity, search, blocking, moderation, deletion, age and terms gates, private notices, appeal decisions, avatar removal 24-hour expiry, storage outage retry, old orphan removal, owner-only maintenance, and scheduled handler.');

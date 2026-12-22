@@ -141,6 +141,17 @@ async function pruneExpired(env,full=false){
  if(full)await run(db,'UPDATE retention_state SET last_run=?,last_success=CASE WHEN ?=0 THEN ? ELSE last_success END,stories_removed=?,objects_removed=?,errors=? WHERE slot=1',now(),errors,now(),removed,drained.removed,errors);
  return {stories:removed,notices:n.meta?.changes||0,objects:drained.removed,pending,orphans:orphan.queued,errors};
 }
+async function fullMaintenance(env,source){
+ if(!env.DB)return {ok:false,errors:1,pending:0};
+ const db=env.DB,t=now();await run(db,'INSERT OR IGNORE INTO retention_state(slot) VALUES(1)');
+ const external=source==='private-service'||source==='github-workflow';
+ const lease=await run(db,'UPDATE retention_state SET lease_until=?,last_source=? WHERE slot=1 AND lease_until<=?'+(external?' AND (last_run IS NULL OR last_run<=?)':''),t+10*60*1000,source,t,...(external?[t-10*60*1000]:[]));
+ if(!lease.meta?.changes)return {ok:true,busy:true,errors:0,pending:0};
+ try{const r=await pruneExpired(env,true);return {...r,ok:r.errors===0}}
+ catch{await run(db,'UPDATE retention_state SET last_run=?,errors=1 WHERE slot=1',now());return {ok:false,errors:1,pending:0}}
+ finally{await run(db,'UPDATE retention_state SET lease_until=0 WHERE slot=1 AND lease_until=?',t+10*60*1000)}
+}
+function signupOpen(env){return env.JOURSTORY_OPEN_REGISTRATION==='1'}
 async function recordModeration(db,{recipient,type,target,reason,basis,action}){
  if(recipient)await run(db,'INSERT INTO moderation_actions(id,recipient,target_type,target_id,reason,basis,action,created) VALUES(?,?,?,?,?,?,?,?)',uid(),recipient,type,target,reason,basis,action,now());
 }
@@ -165,6 +176,19 @@ async function handler(request,env,ctx){
  if(method==='GET'&&path==='/favicon.svg')return new Response('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="18" fill="#edb7cf"/><path d="M32 46S11 34 14 22C17 12 27 13 32 21C37 13 47 12 50 22C53 34 32 46 32 46Z" fill="#fff"/><path d="M25 29h14M25 35h9" stroke="#ad507c" stroke-width="2.6" stroke-linecap="round"/></svg>',{headers:{...headers,'content-type':'image/svg+xml'}});
  if(!path.startsWith('/api/')&&!path.startsWith('/media/'))return err('Not found.',404);
  const auth=request.headers.get('oai-authenticated-user-id');
+ if(path==='/api/maintenance-job'&&method==='POST'){
+  // Gateway service access is supported only while the whole Site is owner-private.
+  // Never enable this explicit private-beta flag on a public Site. Public calls instead require a signed workflow identity.
+  const privateJob=env.JOURSTORY_PRIVATE_CLEANUP==='1'&&!auth&&!request.headers.get('origin')&&request.headers.get('x-jourstory-service-maintenance')==='1'&&url.origin===env.JOURSTORY_PRIVATE_ORIGIN&&!signupOpen(env);
+  const bearer=request.headers.get('authorization')||'';
+  const workflowJob=!privateJob&&env.JOURSTORY_PUBLIC_CLEANUP==='1'&&bearer.startsWith('Bearer ')&&await verifyMaintenanceOidc(bearer.slice(7));
+  if(!privateJob&&!workflowJob)return err('Maintenance authorization required.',403);
+  const r=await fullMaintenance(env,privateJob?'private-service':'github-workflow');
+  // No records, user identifiers, object keys, or text leave this endpoint.
+  const payload={ok:r.ok,busy:!!r.busy,errors:r.errors,pending:r.pending};
+  if(privateJob&&env.DB){payload.openReports=(await first(env.DB,"SELECT count(*) AS n FROM reports WHERE status='open'")).n;payload.openNotices=(await first(env.DB,"SELECT count(*) AS n FROM legal_notices WHERE status='open'")).n;payload.openAppeals=(await first(env.DB,"SELECT count(*) AS n FROM moderation_actions WHERE appeal_status='open'")).n;}
+  return json(payload,r.ok?200:503);
+ }
  if(path==='/api/legal'&&method==='GET')return json({documents:LEGAL,version:TERMS_VERSION,age:18});
  if(path==='/api/legal/notice'&&method==='POST')return handleLegalNotice(request,env,auth);
  if(path==='/api/legal/notice-status'&&method==='POST'){
@@ -174,13 +198,13 @@ async function handler(request,env,ctx){
   const n=await first(env.DB,'SELECT status,resolution,reviewed FROM legal_notices WHERE id=? AND lower(email)=?',ref,email);
   if(!n)return err('Notice not found. Check the reference and email.',404);return json(n);
  }
- if(path==='/api/me'&&method==='GET'&&!auth)return json({signedIn:false,profile:null,termsRequired:true,termsVersion:TERMS_VERSION});
+ if(path==='/api/me'&&method==='GET'&&!auth)return json({signedIn:false,profile:null,registrationOpen:signupOpen(env),termsRequired:true,termsVersion:TERMS_VERSION});
  if(!auth)return err('Please sign in first.',401);
  if(!env.DB)return err('The JourStory database is not ready.',503);
  const db=env.DB;
  const me=await first(db,'SELECT * FROM profiles WHERE auth_id=?',auth);
  const admin=!!await first(db,'SELECT 1 AS yes FROM site_admin WHERE slot=1 AND auth_id=?',auth);
- if(path==='/api/me'&&method==='GET')return json({signedIn:true,profile:publicProfile(me),admin,termsRequired:!accepted(me),termsVersion:TERMS_VERSION});
+ if(path==='/api/me'&&method==='GET')return json({signedIn:true,profile:publicProfile(me),admin,registrationOpen:signupOpen(env)||admin,termsRequired:!accepted(me),termsVersion:TERMS_VERSION});
  if(method!=='GET'&&!isTrustedWrite(request))return err('That action must come from JourStory.',403);
  if(path==='/api/accept'&&method==='POST'){
   if(!me)return err('Create your profile first.',403);const d=await body(request);
@@ -189,6 +213,7 @@ async function handler(request,env,ctx){
   return json({ok:true});
  }
  if(path==='/api/profile'&&method==='POST'){
+  if(!me&&!admin&&!signupOpen(env))return err('New account registration is closed during release preparation.',403);
   const d=await body(request),handle=typeof d.handle==='string'?d.handle.trim().toLowerCase():'',display=safeText(d.display_name,45),bio=safeText(d.bio||'',220),color=colors.includes(d.color)?d.color:'rose';
   if(!/^[a-z0-9_]{3,24}$/.test(handle))return err('Choose a handle with 3–24 letters, numbers or underscores.');
   if(!display||bio===null)return err('Enter a display name and a bio of at most 220 characters.');
@@ -353,8 +378,8 @@ async function handler(request,env,ctx){
   if(d.hide===true){const tables={post:'posts',comment:'comments',story:'stories'},table=tables[d.targetType],basis=safeText(d.basis,300);if(!table||!validId(d.targetId)||!basis||d.action!=='actioned')return err('To hide content, identify the exact item and legal or rule basis.');const item=await first(db,'SELECT author FROM '+table+' WHERE id=?',d.targetId);if(!item)return err('Content not found. Check its ID.');await run(db,'UPDATE '+table+' SET hidden=1 WHERE id=?',d.targetId);await recordModeration(db,{recipient:item.author,type:d.targetType,target:d.targetId,reason,basis,action:'Content hidden by human moderator following an illegal-content notice'});}
   await run(db,'UPDATE legal_notices SET status=?,resolution=?,reviewed=? WHERE id=?',d.action,reason,now(),nid);return json({ok:true});
  }
- if(path==='/api/maintenance'&&method==='POST'&&admin)return json(await pruneExpired(env,true));
- if(path==='/api/maintenance'&&method==='GET'&&admin){const r=await first(db,'SELECT last_run,last_success,stories_removed,objects_removed,errors FROM retention_state WHERE slot=1');return json({...r||{last_run:null,last_success:null,stories_removed:0,objects_removed:0,errors:0},pending:(await first(db,'SELECT count(*) AS n FROM media_cleanup_queue')).n,expired:(await first(db,'SELECT count(*) AS n FROM stories WHERE expires<=?',now())).n});}
+ if(path==='/api/maintenance'&&method==='POST'&&admin)return json(await fullMaintenance(env,'owner-manual'));
+ if(path==='/api/maintenance'&&method==='GET'&&admin){const r=await first(db,'SELECT last_run,last_success,stories_removed,objects_removed,errors,last_source FROM retention_state WHERE slot=1');return json({...r||{last_run:null,last_success:null,stories_removed:0,objects_removed:0,errors:0},pending:(await first(db,'SELECT count(*) AS n FROM media_cleanup_queue')).n,expired:(await first(db,'SELECT count(*) AS n FROM stories WHERE expires<=?',now())).n});}
  if(path.startsWith('/api/moderation/')&&method==='POST'&&admin){
   const reportId=path.split('/').pop(),d=await body(request),r=await first(db,'SELECT * FROM reports WHERE id=?',reportId),reason=safeText(d.reason,1200),basis=safeText(d.basis,300);
   if(!r||!['dismiss','hide'].includes(d.action)||!reason||!basis)return err('Provide a reason and rule or legal basis for your decision.');
@@ -372,6 +397,6 @@ async function handler(request,env,ctx){
  }
  return err('Not found.',404);
 }
-export default {async scheduled(event,env,ctx){ctx.waitUntil(pruneExpired(env,true));},async fetch(request,env,ctx){
+export default {async scheduled(event,env,ctx){ctx.waitUntil(fullMaintenance(env,'worker-scheduled'));},async fetch(request,env,ctx){
  try{return await handler(request,env,ctx)}catch(e){console.error('JourStory request error',e?.name,e?.status||500);return err(e?.status?e.message:'Something went wrong. Please try again.',e?.status||500);}
 }};
