@@ -1,6 +1,6 @@
 # JourStory
 
-A private-beta, accessible social community with text and photo stories, chronological and following feeds, profile editing, private bookmarks, comments, likes, follows, member search, notifications, blocking, reporting, and owner moderation.
+A private 18+ beta with text and photo posts, profile photos, 24-hour stories, chronological and following feeds, private bookmarks, comments, likes, follows, search, notifications, blocking, reporting, and owner moderation. Dutch/English draft terms, privacy notices, legal notices, moderation reasons and appeals, export/erasure and optional device-local comfort saving are built in. See [the EU launch checklist](docs/EU-LAUNCH-CHECKLIST.md) before opening the site to others. The owner confirmed jourhelp@icloud.com for JourStory contact.
 
 ## Hosting and privacy
 
@@ -19,4 +19,4 @@ Use Node.js 24+ (no npm dependencies required). Clone the repository and run the
 - npm run validate verifies artifact format.
 - npm run dev uses a synthetic local identity with ephemeral data; it is not production authentication.
 
-No third-party scripts or analytics. Low-stimulation preference is device-local.
+No third-party scripts or analytics. Remembering the low-stimulation preference is optional and can be turned off. Stories are invisible after exactly 24h; deletion runs on access and via owner maintenance. A verified scheduled purge and moderation notice delivery must be configured before opening a public site.

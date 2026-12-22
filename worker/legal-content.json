@@ -1,0 +1,152 @@
+{
+  "version": "2026-12-22-beta-2",
+  "notice": {
+    "en": "Private, invite-only beta for adults (18+). These are draft beta policies, not a declaration of legal compliance. Public launch on jourstory.nl is on hold until the operator, contact address, hosting and data safeguards, and moderation arrangements are confirmed.",
+    "nl": "Besloten bèta voor volwassenen (18+), alleen op uitnodiging. Dit zijn conceptregelingen voor de bèta, geen verklaring dat aan alle wetgeving is voldaan. De openbare lancering op jourstory.nl wacht op bevestiging van de aanbieder, het contactadres, hosting en gegevenswaarborgen en de moderatieprocedure."
+  },
+  "acceptance": {
+    "en": "I confirm I am at least 18 years old, accept the beta terms and community rules, and acknowledge the privacy notice. I understand this is a private test service.",
+    "nl": "Ik bevestig dat ik minstens 18 jaar oud ben, accepteer de bètavoorwaarden en huisregels en neem kennis van de privacyverklaring. Ik begrijp dat dit een besloten testdienst is."
+  },
+  "sections": [
+    {
+      "id": "terms",
+      "title": {
+        "en": "Beta terms & eligibility",
+        "nl": "Bètavoorwaarden en deelname"
+      },
+      "paragraphs": {
+        "en": [
+          "JourStory is a private, invite-only, adult social-media beta where members can create profiles, share text, photos and stories, and interact. It is not a public launch or an emergency, professional or mental-health service. In an immediate emergency in the Netherlands or EU, dial 112.",
+          "You must be 18 or older and have permission to access the beta. You must not misstate your age, impersonate another person, lend your account to someone else or bypass access controls. Age confirmation is a self-declaration, not identity or age verification. We do not request your date of birth for that confirmation.",
+          "You retain ownership of content you create. By posting it, you permit JourStory to store, display and technically process it as necessary to provide the service and handle safety reports, for the period needed for those purposes. You must have the rights and permissions needed to share every photo, recording or other work. This limited permission does not sell your content or authorise advertising use.",
+          "Stories are visible to eligible members for no more than 24 hours after posting, unless you remove them sooner or moderation restricts them. Others may screenshot or copy what they can see. Expiry is not a guarantee of instant deletion from every copy or backup.",
+          "Content or accounts may be restricted where we have a lawful or community-rules basis. We aim to act proportionately, explain relevant decisions and offer review. We may restrict access temporarily for security or maintenance. Material changes to these terms will be communicated before they take effect where appropriate. You can stop using the beta and request deletion. Nothing in these terms removes mandatory legal rights or lawful remedies."
+        ],
+        "nl": [
+          "JourStory is een besloten socialemediabèta voor volwassenen, alleen op uitnodiging. Deelnemers kunnen een profiel maken, tekst, foto's en verhalen delen en reageren. Het is geen openbare dienst, noodhulp of professionele (psychische) hulpverlening. Bel bij direct gevaar in Nederland of de EU 112.",
+          "Je moet minimaal 18 jaar oud zijn en toestemming hebben om de bèta te gebruiken. Geef geen onjuiste leeftijd op, doe je niet voor als iemand anders, leen je account niet uit en omzeil geen toegangsbeperkingen. De leeftijdsbevestiging is een eigen verklaring, geen identiteits- of leeftijdsverificatie. Wij vragen hiervoor geen geboortedatum.",
+          "Je houdt de rechten op je eigen inhoud. Door iets te plaatsen geef je JourStory toestemming om dit op te slaan, te tonen en technisch te verwerken voor de dienst en de afhandeling van veiligheidsmeldingen, zolang dat daarvoor nodig is. Zorg dat je de nodige rechten en toestemmingen hebt voor alle foto's, opnames en andere werken die je deelt. Met deze beperkte toestemming verkoop je je inhoud niet en geef je geen toestemming voor reclamegebruik.",
+          "Verhalen zijn maximaal 24 uur na plaatsing zichtbaar voor toegestane deelnemers, tenzij je ze eerder verwijdert of moderatie ze beperkt. Anderen kunnen zichtbare inhoud vastleggen of kopiëren. Het verlopen van een verhaal garandeert niet dat elke kopie of back-up onmiddellijk is gewist.",
+          "We kunnen inhoud of accounts beperken wanneer daarvoor een wettelijke basis of grond in de huisregels bestaat. We streven naar een evenredige maatregel, een uitleg bij besluiten en de mogelijkheid tot herbeoordeling. Toegang kan tijdelijk worden beperkt voor veiligheid of onderhoud. Belangrijke wijzigingen van deze voorwaarden worden waar passend vooraf gemeld. Je kunt stoppen met de bèta en verwijdering vragen. Deze voorwaarden beperken geen dwingende wettelijke rechten of rechtsmiddelen."
+        ]
+      }
+    },
+    {
+      "id": "privacy",
+      "title": {
+        "en": "Privacy notice",
+        "nl": "Privacyverklaring"
+      },
+      "paragraphs": {
+        "en": [
+          "Controller and contact: JourStory is managed as a private beta by its project owner, Julie Janssen. For privacy requests, complaints and questions, email jourhelp@icloud.com or use the in-app controls. Before any public launch, confirm the legal controller's full business or operator particulars and appropriate correspondence address, and verify all provider roles and safeguards.",
+          "We process information needed to run the beta: account/session identifiers from sign-in, age confirmation and accepted policy version, display name and profile information, profile photos, posts and 24-hour stories with uploaded media, interactions, and information in safety reports and moderation decisions. We also may process technical and security information needed to deliver and protect the service. We do not ask for ID documents, a birth date or your precise location. Do not share someone else's identifying information without permission.",
+          "The proposed legal bases are necessity to provide the account and requested social features (GDPR article 6(1)(b)), legitimate interests in securing the beta and proportionate moderation subject to a balancing assessment (article 6(1)(f)), and applicable legal obligations, such as a properly applicable legal notice or preservation requirement (article 6(1)(c)). Optional processing that genuinely needs consent must be separately offered and freely withdrawable. Accepting terms is not blanket consent to processing.",
+          "Please do not post health or other highly sensitive information (such as sexual orientation, religious or political beliefs, ethnicity, genetic or biometric identification data) about yourself or others in this beta. Avoid identifiable third-party data. A lawful basis under article 6 alone does not authorise processing special category data; a separate article 9 condition and appropriate safeguards must be established before such processing is allowed.",
+          "Your profile, posts and stories are shown only within the restricted beta audience, subject to visibility, blocking and moderation controls; users may make copies outside JourStory. Authorised operators can access data needed for support and safety. The beta relies on hosted sign-in/application services and database/object storage. The provider roles, specific recipients, processing locations, international transfer safeguards and applicable provider policies have not yet been confirmed for public launch; no EU-only storage assertion is made. We do not sell your data or use advertising or tracking in the JourStory app.",
+          "Regular account content remains until you remove it, your account is deleted or retention/moderation rules require removal. Stories cease to be accessible at 24 hours; their database and media cleanup can occur on a later purge (including an on-access cleanup). Deletion can be subject to technical delays, retention necessary for reports, legal obligations or claims, and separately controlled backups. A verified retention timetable, including purging of expired files and logs/backups, is a public-launch prerequisite. Retaining information longer than needed is not the intention.",
+          "You can request access, a copy or export, correction, erasure, restriction, portability where applicable, and object to processing based on legitimate interests. Where we rely on consent you can withdraw it without affecting earlier lawful processing. Use available account settings and contact the operator for other requests, including if you cannot sign in. We aim to answer without undue delay and within the GDPR deadline (normally one month). We may reasonably verify your identity and explain any lawful exceptions. You can complain to the Dutch Autoriteit Persoonsgegevens or another competent EU supervisory authority. We do not use solely automated decisions with legal or similarly significant effects in this beta."
+        ],
+        "nl": [
+          "Verantwoordelijke en contact: JourStory wordt als besloten bèta beheerd door de projecteigenaar, Julie Janssen. Mail voor privacyverzoeken, klachten en vragen naar jourhelp@icloud.com of gebruik de opties in de app. Bevestig vóór openbare lancering de volledige juridische gegevens van de verantwoordelijke, een geschikt correspondentieadres en de rollen en waarborgen van dienstverleners.",
+          "We verwerken informatie die nodig is voor de bèta: account- en sessie-identificatoren uit de aanmelding, leeftijdsbevestiging en geaccepteerde versie van de voorwaarden, weergavenaam en profielinformatie, profielfoto's, berichten en 24-uursverhalen met media, interacties en informatie uit veiligheidsmeldingen en moderatiebesluiten. Daarnaast kunnen we technische en beveiligingsgegevens verwerken die nodig zijn voor de werking en bescherming van de dienst. Voor leeftijdsbevestiging vragen we geen identiteitsbewijs, geboortedatum of exacte locatie. Deel geen identificerende gegevens van anderen zonder toestemming.",
+          "De voorgestelde rechtsgronden zijn noodzaak voor het aanbieden van het account en de gevraagde sociale functies (AVG art. 6 lid 1 onder b), gerechtvaardigde belangen bij beveiliging en evenredige moderatie na een belangenafweging (art. 6 lid 1 onder f), en toepasselijke wettelijke verplichtingen, bijvoorbeeld voor een wettelijk vereiste melding of bewaarplicht (art. 6 lid 1 onder c). Optionele verwerking die werkelijk toestemming vereist, moet apart worden aangeboden en vrij intrekbaar zijn. Het accepteren van voorwaarden is geen algemene toestemming voor gegevensverwerking.",
+          "Plaats in deze bèta geen gezondheidsgegevens of andere zeer gevoelige gegevens (zoals seksuele gerichtheid, religieuze of politieke overtuigingen, etnische afkomst, genetische gegevens of biometrische identificatiegegevens) over jezelf of anderen. Vermijd identificerende gegevens van derden. Alleen een grondslag uit artikel 6 is niet genoeg voor bijzondere persoonsgegevens: voordat die verwerking wordt toegestaan zijn een afzonderlijke uitzondering uit artikel 9 en passende waarborgen nodig.",
+          "Je profiel, berichten en verhalen worden alleen getoond aan de beperkte bètadoelgroep, rekening houdend met zichtbaarheid, blokkeren en moderatie. Andere gebruikers kunnen daarbuiten kopieën maken. Bevoegde beheerders hebben waar nodig toegang voor ondersteuning en veiligheid. De bèta gebruikt gehoste aanmeld- en applicatiediensten en database- en bestandsopslag. De rollen van aanbieders, specifieke ontvangers, verwerkingslocaties, internationale doorgiftewaarborgen en toepasselijke aanbiedersvoorwaarden moeten voor openbare lancering worden bevestigd. We beweren niet dat alle opslag uitsluitend in de EU plaatsvindt. We verkopen je gegevens niet en gebruiken in de JourStory-app geen advertenties of trackingtechnologie.",
+          "Gewone accountinhoud blijft bewaard totdat je deze verwijdert, je account wordt verwijderd of bewaar- of moderatieregels verwijdering vereisen. Verhalen zijn na 24 uur niet meer toegankelijk; opschoning van de database en media kan later plaatsvinden, bijvoorbeeld bij een volgende toegang tot de dienst. Verwijdering kan onderhevig zijn aan technische vertraging, beperkte noodzakelijke bewaring voor meldingen, wettelijke verplichtingen of rechtsvorderingen en afzonderlijk beheerde back-ups. Een geverifieerd bewaarschema, inclusief verwijdering van verlopen bestanden, logs en back-ups, is vereist voor openbare lancering. Het doel is gegevens niet langer te bewaren dan noodzakelijk.",
+          "Je kunt inzage, een kopie of export, rectificatie, wissing, beperking en waar van toepassing overdraagbaarheid vragen, en bezwaar maken tegen verwerking op grond van gerechtvaardigd belang. Als verwerking gebaseerd is op toestemming kun je die intrekken zonder dat eerdere rechtmatige verwerking daardoor onrechtmatig wordt. Gebruik de beschikbare accountinstellingen en neem voor overige verzoeken contact op met de beheerder, ook als je niet meer kunt inloggen. We streven naar antwoord zonder onnodige vertraging en binnen de AVG-termijn (normaal één maand). We kunnen redelijkerwijs je identiteit verifiëren en wettelijke uitzonderingen toelichten. Je kunt klagen bij de Nederlandse Autoriteit Persoonsgegevens of een andere bevoegde EU-toezichthouder. De bèta gebruikt geen uitsluitend geautomatiseerde besluiten met rechtsgevolg of een vergelijkbaar aanzienlijk effect."
+        ]
+      },
+      "links": [
+        {
+          "text": "Autoriteit Persoonsgegevens / Dutch data protection authority",
+          "url": "https://autoriteitpersoonsgegevens.nl/"
+        }
+      ]
+    },
+    {
+      "id": "cookies",
+      "title": {
+        "en": "Cookies & local storage",
+        "nl": "Cookies en lokale opslag"
+      },
+      "paragraphs": {
+        "en": [
+          "JourStory does not include advertising trackers, analytics scripts or third-party advertising cookies. It uses necessary account/security/session technology provided by the hosting and sign-in services. An optional preference, such as display comfort, may be saved on your device if you choose to remember it.",
+          "You can clear locally saved settings using the available controls or browser settings. No non-essential storage that requires consent should run without it. Before public launch we must check the actual network requests, cookie/storage inventory, durations and provider access, and publish the verified details. If we add non-essential cookies or trackers, we must ask for separate valid consent with an equally easy rejection and withdrawal option before they run."
+        ],
+        "nl": [
+          "JourStory bevat geen reclametrackers, analysescripts of advertentiecookies van derden. De dienst gebruikt noodzakelijke account-, beveiligings- en sessietechnologie van hosting- en aanmelddiensten. Een optionele voorkeur, zoals weergavecomfort, kan op je apparaat worden opgeslagen als je kiest om die te onthouden.",
+          "Je kunt lokale instellingen wissen via de beschikbare instellingen of je browser. Niet-noodzakelijke opslag waarvoor toestemming vereist is, mag niet zonder die toestemming plaatsvinden. Voor openbare lancering controleren we de daadwerkelijke netwerkverzoeken, cookies en opslag, bewaartermijnen en toegang door aanbieders en publiceren we de geverifieerde gegevens. Als we niet-noodzakelijke cookies of trackers toevoegen, vragen we vooraf afzonderlijke geldige toestemming, met een even eenvoudige mogelijkheid om te weigeren en in te trekken."
+        ]
+      }
+    },
+    {
+      "id": "community",
+      "title": {
+        "en": "Community rules",
+        "nl": "Huisregels"
+      },
+      "paragraphs": {
+        "en": [
+          "Treat people with respect. No harassment, bullying, threats, stalking, hateful discrimination, targeted humiliation, impersonation, scams, spam, or manipulation of the platform.",
+          "Do not post illegal content, child sexual exploitation or abuse, non-consensual intimate imagery, sexual coercion, credible threats of violence, encouragement or instructions for self-harm, unlawful promotion of violence, unlawful sales or content that infringes others' rights. Do not share illegal material to bring attention to it; report its location instead.",
+          "Protect privacy and intellectual property. Do not expose private messages, addresses, contact details, account credentials, medical information or identifying details about others without authority. Do not upload work or photos unless you can lawfully share them. Do not post personal sensitive information in this beta.",
+          "Use blocking and reporting tools to manage boundaries. Do not retaliate against someone who reports content or abuses a reporting mechanism. Context matters: reports are allegations to be assessed with respect for freedom of expression, safety and lawful rights, not proof by themselves."
+        ],
+        "nl": [
+          "Behandel anderen met respect. Geen intimidatie, pesten, bedreigingen, stalking, haatdragende discriminatie, gerichte vernedering, identiteitsmisbruik, oplichting, spam of manipulatie van het platform.",
+          "Plaats geen illegale inhoud, seksueel misbruik of seksuele uitbuiting van kinderen, zonder toestemming gedeeld intiem beeldmateriaal, seksuele dwang, geloofwaardige geweldsbedreigingen, aanmoediging of instructies voor zelfbeschadiging, onrechtmatige geweldsbevordering, onrechtmatige verkoop of inhoud die rechten van anderen schendt. Deel illegaal materiaal niet opnieuw om aandacht te vragen; meld in plaats daarvan de vindplaats.",
+          "Bescherm privacy en intellectuele eigendom. Maak geen privéberichten, adressen, contactgegevens, inloggegevens, medische informatie of identificerende gegevens van anderen zonder bevoegdheid openbaar. Upload alleen werken en foto's die je rechtmatig mag delen. Plaats tijdens deze bèta geen persoonlijke gevoelige gegevens.",
+          "Gebruik blokkeren en melden om grenzen te bewaken. Neem geen wraak op iemand die meldt en misbruik de meldprocedure niet. Context telt: een melding is een signaal dat met respect voor uitingsvrijheid, veiligheid en wettelijke rechten moet worden beoordeeld, geen bewijs op zichzelf."
+        ]
+      }
+    },
+    {
+      "id": "reporting",
+      "title": {
+        "en": "Illegal content, reports & review",
+        "nl": "Illegale inhoud, meldingen en herbeoordeling"
+      },
+      "paragraphs": {
+        "en": [
+          "Use the available report action on a post, story, profile or interaction. For a notice of potentially illegal content, give a specific explanation of why you believe it is illegal, the exact electronic location or item identifier and any details needed to identify it. Provide a name and email address so the operator can respond, except where the statutory exception for specified offences concerning sexual abuse and exploitation of children applies. Confirm in good faith that the information is accurate and complete. Do not send abusive material itself.",
+          "We aim to acknowledge notices promptly, consider them in a timely and non-arbitrary way, and communicate the outcome and available ways to challenge it. Reports are assessed by a human operator; they are not automatically proof of wrongdoing. The operator may take proportionate action where there is a lawful or rules-based reason. Reports of suspected serious criminal offences involving a threat to someone's life or safety may need urgent escalation to competent authorities.",
+          "If your content or account is restricted, ask for a review and identify the decision or item. We aim to explain the scope and grounds of the restriction, including relevant rules and available remedies. Use available reporting or review controls, or email jourhelp@icloud.com. This is the contact point for members, outsiders, privacy requests and authorities. The beta acknowledges electronic notices on-screen, provides a private reference for status checks and relies on manual email replies by the operator. Public launch requires confirming this contact point is staffed and that receipts and decisions are delivered reliably.",
+          "You can also contact the competent regulator: the Dutch ACM is the Netherlands' Digital Services Coordinator for Digital Services Act matters; the Autoriteit Persoonsgegevens handles data protection complaints. Regulators and courts have their own procedures; this beta policy does not take away rights to use them. For immediate danger call 112. JourStory is not an emergency service."
+        ],
+        "nl": [
+          "Gebruik de beschikbare meldoptie bij een bericht, verhaal, profiel of interactie. Leg bij een melding van mogelijke illegale inhoud concreet uit waarom je denkt dat de inhoud illegaal is. Vermeld de exacte elektronische vindplaats of identifier en aanvullende details die nodig zijn om de inhoud te vinden. Geef je naam en e-mailadres voor een reactie, behalve wanneer de wettelijke uitzondering geldt voor bepaalde strafbare feiten rond seksueel misbruik en seksuele uitbuiting van kinderen. Bevestig te goeder trouw dat je informatie juist en volledig is. Stuur het schadelijke materiaal zelf niet mee.",
+          "We streven naar een snelle ontvangstbevestiging, tijdige en niet-willekeurige beoordeling, en terugkoppeling van de uitkomst en mogelijkheden om deze aan te vechten. Een menselijke beheerder beoordeelt meldingen; een melding is niet automatisch bewijs van een overtreding. De beheerder kan evenredig handelen als daarvoor een wettelijke basis of grond in de huisregels bestaat. Een vermoeden van ernstige strafbare feiten waarbij het leven of de veiligheid van iemand wordt bedreigd kan directe melding aan bevoegde autoriteiten vereisen.",
+          "Als uw inhoud of account wordt beperkt, kunt u een herbeoordeling vragen met verwijzing naar het besluit of de inhoud. Wij streven ernaar de omvang en redenen toe te lichten, waaronder de relevante regels en beschikbare rechtsmiddelen. Gebruik de meld- en bezwaaropties of mail naar jourhelp@icloud.com. Dit is het contactpunt voor leden, anderen, privacyverzoeken en autoriteiten. De bèta bevestigt elektronische meldingen op het scherm, biedt een privékenmerk om de status te controleren en gebruikt handmatige e-mailreacties van de beheerder. Vóór openbare lancering moet vaststaan dat het contactpunt wordt bemand en ontvangstbevestigingen en besluiten betrouwbaar worden bezorgd.",
+          "Je kunt je ook wenden tot de bevoegde toezichthouder: de Nederlandse ACM is voor de Digital Services Act de digitaledienstencoördinator van Nederland; de Autoriteit Persoonsgegevens behandelt privacyklachten. Toezichthouders en rechtbanken hebben eigen procedures; deze bètaregels nemen je recht hierop niet weg. Bel bij onmiddellijk gevaar 112. JourStory is geen nooddienst."
+        ]
+      },
+      "links": [
+        {
+          "text": "Autoriteit Consument & Markt / ACM",
+          "url": "https://www.acm.nl/nl/digitale-economie"
+        },
+        {
+          "text": "Autoriteit Persoonsgegevens / AP",
+          "url": "https://autoriteitpersoonsgegevens.nl/"
+        }
+      ]
+    }
+  ],
+  "requiredStatements": {
+    "age": {
+      "en": "I confirm that I am 18 years of age or older.",
+      "nl": "Ik bevestig dat ik 18 jaar of ouder ben."
+    },
+    "terms": {
+      "en": "I accept the beta terms and community rules.",
+      "nl": "Ik accepteer de bètavoorwaarden en huisregels."
+    },
+    "privacyAcknowledgment": {
+      "en": "I acknowledge the privacy notice.",
+      "nl": "Ik neem kennis van de privacyverklaring."
+    }
+  }
+}
