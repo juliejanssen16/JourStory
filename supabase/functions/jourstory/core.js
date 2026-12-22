@@ -67,6 +67,18 @@ async function commentReactionRows(db,viewer,postId,owner,commentId=null){
  ${commentId?'AND c.id=?':''} GROUP BY r.comment,r.emoji`,viewer,postId,viewer,owner,viewer,owner,owner,...(commentId?[commentId]:[]));
 }
 const reactionList=rows=>rows.map(({emoji,count,selected})=>({emoji,count:Number(count),selected:!!selected}));
+// Direct conversations require mutual approvals, both members opting in, and an
+// owner-reviewed invitation-only beta. No operator endpoint can browse ordinary DMs.
+async function dmGate(db,env){
+ const g=await first(db,"SELECT d.enabled,d.reviewed_at,c.mode,c.instant_operated,c.community_paused FROM dm_control d CROSS JOIN signup_control c WHERE d.slot=1 AND c.slot=1");
+ return !!g?.enabled&&!!g.reviewed_at&&g.mode!=='public'&&!g.instant_operated&&!g.community_paused&&!env.JOURSTORY_COMMUNITY_PAUSED;
+}
+async function dmPeer(db,id,peer){
+ if(!validId(peer)||peer===id)return null;
+ return first(db,`SELECT p.id,p.handle,p.display_name,p.color,false AS has_avatar FROM profiles p
+ WHERE p.id=? AND p.dm_enabled AND p.age_confirmed=1 AND p.accepted_version=?
+ AND approved_viewer(?,p.id) AND approved_viewer(p.id,?)`,peer,TERMS_VERSION,id,id);
+}
 async function notice(db,target,actor,kind,post=null){
  if(actor===target)return;
  // At most one notice per matching interaction, so re-liking cannot flood a notification list.
@@ -159,6 +171,8 @@ async function pruneExpired(env,full=false){
  const expired=await rows(db,'SELECT id FROM stories WHERE expires<=? ORDER BY expires LIMIT 100',now());
  let removed=0;
  for(const story of expired)removed+=(await run(db,'DELETE FROM stories WHERE id=? AND expires<=?',story.id,now())).meta?.changes||0;
+ await run(db,'DELETE FROM direct_messages WHERE expires<=?',now());
+ await run(db,'DELETE FROM dm_report_evidence WHERE expires<=?',now());
  const n=await run(db,"DELETE FROM legal_notices WHERE status IN ('dismissed','actioned') AND GREATEST(reviewed,COALESCE(receipt_sent_at,0),COALESCE(decision_sent_at,0))<? AND (email='' OR (receipt_sent_at IS NOT NULL AND decision_sent_at IS NOT NULL))",now()-180*DAY);
  await run(db,"DELETE FROM reports WHERE status<>'open' AND created<?",now()-180*DAY);
  await run(db,'DELETE FROM signup_invites WHERE expires_at<=now()');
@@ -261,10 +275,10 @@ export async function handler(request,env,identity=null){
  if(!me)return err('Create your profile first.',403);
  const id=me.id;
  if(path==='/api/export'&&method==='GET'){
-  const profile={...publicProfile(me),accepted_version:me.accepted_version,accepted_at:me.accepted_at,age_confirmed:!!me.age_confirmed,privacy_paused_at:me.privacy_paused_at||null,avatar:me.avatar_key?'/media/export/avatar/'+id:null};
+  const profile={...publicProfile(me),accepted_version:me.accepted_version,accepted_at:me.accepted_at,age_confirmed:!!me.age_confirmed,privacy_paused_at:me.privacy_paused_at||null,avatar:me.avatar_key?'/media/export/avatar/'+id:null,dm_enabled:!!me.dm_enabled};
   const posts=await rows(db,'SELECT id,body,alt,created,hidden,(image_key IS NOT NULL) AS has_image FROM posts WHERE author=?',id);
   const stories=await rows(db,'SELECT id,body,alt,created,expires,hidden,(image_key IS NOT NULL) AS has_image FROM stories WHERE author=? AND expires>?',id,now());
-  return json({exported:new Date().toISOString(),account:{email:identity.email,auth_id:identity.id,emailVerified:identity.emailConfirmed},profile,posts:posts.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/post/'+p.id:null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,body,created,hidden FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),commentReactions:await rows(db,'SELECT comment,emoji,created FROM comment_reactions WHERE actor=?',id),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),followers:await rows(db,'SELECT actor,created FROM following WHERE target=?',id),followRequests:await rows(db,'SELECT actor,target,created FROM follow_requests WHERE actor=? OR target=?',id,id),connectionCode:await first(db,'SELECT created,expires FROM connection_codes WHERE target=? AND expires>?',id,now()),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,kind,name,email,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account and are restricted to your own media. Expired and hidden media are not available through these links; use the privacy contact if you need other retained information.'});
+  return json({exported:new Date().toISOString(),account:{email:identity.email,auth_id:identity.id,emailVerified:identity.emailConfirmed},profile,posts:posts.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/post/'+p.id:null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,body,created,hidden FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),commentReactions:await rows(db,'SELECT comment,emoji,created FROM comment_reactions WHERE actor=?',id),directMessages:await rows(db,'SELECT id,author,recipient,body,created,expires,seen FROM direct_messages WHERE (author=? OR recipient=?) AND expires>? AND (hidden=0 OR author=?)',id,id,now(),id),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),followers:await rows(db,'SELECT actor,created FROM following WHERE target=?',id),followRequests:await rows(db,'SELECT actor,target,created FROM follow_requests WHERE actor=? OR target=?',id,id),connectionCode:await first(db,'SELECT created,expires FROM connection_codes WHERE target=? AND expires>?',id,now()),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,kind,name,email,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account and are restricted to your own media. Expired and hidden media are not available through these links; use the privacy contact if you need other retained information.'});
  }
  if(path.startsWith('/media/export/')&&method==='GET'){const m=path.match(/^\/media\/export\/(avatar|post|story)\/([a-f0-9-]{36})$/);if(!m||!env.BUCKET)return err('Not found.',404);let key;if(m[1]==='avatar'&&m[2]===id)key=me.avatar_key;else if(m[1]==='post')key=(await first(db,'SELECT image_key FROM posts WHERE id=? AND author=? AND hidden=0',m[2],id))?.image_key;else if(m[1]==='story')key=(await first(db,'SELECT image_key FROM stories WHERE id=? AND author=? AND hidden=0 AND expires>?',m[2],id,now()))?.image_key;if(!key)return err('Not found.',404);const o=await env.BUCKET.get(key);if(!o)return err('Not found.',404);return new Response(o.body,{headers:{...headers,'content-type':o.httpMetadata?.contentType||'image/jpeg','cache-control':'private, no-store','content-disposition':'attachment'}});}
  if(!['/api/account','/api/safety'].includes(path)&&!path.startsWith('/api/appeal/')&&!accepted(me)){
@@ -431,21 +445,88 @@ export async function handler(request,env,identity=null){
   return json({ok:true});
  }
  if(path==='/api/blocks'&&method==='GET')return json({people:await rows(db,`SELECT u.id,CASE WHEN u.privacy_paused_at IS NULL THEN u.handle ELSE '' END AS handle,CASE WHEN u.privacy_paused_at IS NULL THEN u.handle ELSE 'Paused member' END AS display_name,'rose' AS color,false AS has_avatar FROM blocks b JOIN profiles u ON u.id=b.target WHERE b.actor=?`,id)});
- if(path==='/api/activity'&&method==='GET')return json({notices:await rows(db,`SELECT n.id,n.kind,n.post,n.created,n.seen,u.id AS actor,
+ const activityNotices=()=>rows(db,`SELECT n.id,n.kind,n.post,n.created,n.seen,u.id AS actor,
  CASE WHEN approved_viewer(?,u.id) THEN u.display_name ELSE u.handle END AS display_name,u.handle,
  CASE WHEN approved_viewer(?,u.id) THEN u.color ELSE 'rose' END AS color,(approved_viewer(?,u.id) AND u.avatar_key IS NOT NULL) AS has_avatar
  FROM notices n JOIN profiles u ON u.id=n.actor WHERE n.target=? AND member_visible(?,u.id)
  AND (n.post IS NULL OR EXISTS(SELECT 1 FROM posts p WHERE p.id=n.post AND p.hidden=0 AND approved_viewer(?,p.author) AND comment_visible(?,u.id,p.author)))
- ORDER BY n.created DESC LIMIT 80`,id,id,id,id,id,id,id)});
- if(path==='/api/activity/read'&&method==='POST'){await run(db,'UPDATE notices SET seen=1 WHERE target=?',id);return json({ok:true})}
+ ORDER BY n.created DESC LIMIT 80`,id,id,id,id,id,id,id);
+ if(path==='/api/activity'&&method==='GET')return json({notices:await activityNotices()});
+ if(path==='/api/activity/read'&&method==='POST'){
+  const d=await body(request);
+  if(d.ids!==undefined&&(!Array.isArray(d.ids)||d.ids.length>80||!d.ids.every(validId)))return err('Invalid activity IDs.');
+  const ids=d.ids===undefined?(await activityNotices()).map(n=>n.id):[...new Set(d.ids)];
+  if(ids.length)await run(db,'UPDATE notices SET seen=1 WHERE target=? AND id IN ('+ids.map(()=>'?').join(',')+')',id,...ids);
+  return json({ok:true,notices:await activityNotices()});
+ }
+ if(path==='/api/dm'&&method==='GET'){
+  const available=await dmGate(db,env);
+  const control=admin?await first(db,'SELECT enabled,reviewed_at FROM dm_control WHERE slot=1'):null;
+  const peers=available&&me.dm_enabled?await rows(db,`SELECT p.id,p.handle,p.display_name,p.color,false AS has_avatar,
+   (SELECT count(*) FROM direct_messages m WHERE m.author=p.id AND m.recipient=? AND m.seen=false AND m.hidden=0 AND m.expires>?) AS unread,
+   (SELECT max(m.created) FROM direct_messages m WHERE ((m.author=p.id AND m.recipient=?) OR (m.author=? AND m.recipient=p.id)) AND m.hidden=0 AND m.expires>?) AS latest
+   FROM profiles p WHERE p.id<>? AND p.dm_enabled AND p.age_confirmed=1 AND p.accepted_version=? AND approved_viewer(?,p.id) AND approved_viewer(p.id,?) ORDER BY latest DESC NULLS LAST,p.handle`,id,now(),id,id,now(),id,TERMS_VERSION,id,id):[];
+  return json({available,enabled:!!me.dm_enabled,peers,ownerEnabled:control?.enabled||false,reviewedAt:control?.reviewed_at||null});
+ }
+ if(path==='/api/dm/preference'&&method==='POST'){
+  const d=await body(request);if(typeof d.enabled!=='boolean')return err('Choose whether to allow messages.');
+  if(d.enabled&&(!await dmGate(db,env)||d.reviewed!==true))return err('Review the message privacy rules before enabling.',403);
+  await run(db,'UPDATE profiles SET dm_enabled=? WHERE id=?',d.enabled,id);return json({enabled:d.enabled});
+ }
+ if(path==='/api/dm/erase-all'&&method==='POST'){
+  const d=await body(request);if(d.confirm!=='DELETE')return err('Confirm deletion.');
+  await run(db,'DELETE FROM direct_messages WHERE author=? OR recipient=?',id,id);return json({ok:true});
+ }
+ if(path==='/api/dm/owner'&&method==='POST'&&admin){
+  const d=await body(request);if(typeof d.enabled!=='boolean')return err('Choose whether to enable messages.');
+  if(d.enabled){
+   const c=await first(db,'SELECT mode,instant_operated,community_paused,controller_reviewed_at FROM signup_control WHERE slot=1');
+   if(d.reviewed!==true||d.monitor!==true||d.knownAdults!==true||!c?.controller_reviewed_at||c.mode==='public'||c.instant_operated||c.community_paused)return err('Complete the invited-adult messaging review before enabling.',403);
+  }
+  await run(db,'UPDATE dm_control SET enabled=?,reviewed_at=? WHERE slot=1',d.enabled,d.enabled?now():null);return json({enabled:d.enabled});
+ }
+ const dmRoute=path.match(/^\/api\/dm\/([a-f0-9-]{36})(?:\/(read|erase))?$/);
+ if(dmRoute){
+  const [,peer,action]=dmRoute;
+  if(action==='erase'&&method==='POST'){
+   const d=await body(request);if(d.confirm!=='DELETE')return err('Confirm deletion.');
+   await run(db,'DELETE FROM direct_messages WHERE (author=? AND recipient=?) OR (author=? AND recipient=?)',id,peer,peer,id);return json({ok:true});
+  }
+  if(!await dmGate(db,env)||!me.dm_enabled)return err('Messaging is not enabled.',403);
+  const partner=await dmPeer(db,id,peer);if(!partner)return err('This conversation is unavailable. Both members must approve each other and enable messages.',404);
+  if(!action&&method==='GET'){
+   const messages=await rows(db,`SELECT id,author,body,created,expires,seen FROM direct_messages WHERE ((author=? AND recipient=?) OR (author=? AND recipient=?)) AND hidden=0 AND expires>? ORDER BY created DESC,id DESC LIMIT 100`,id,peer,peer,id,now());
+   return json({peer:partner,messages:messages.reverse()});
+  }
+  if(action==='read'&&method==='POST'){
+   const d=await body(request),ids=Array.isArray(d.ids)?d.ids.filter(validId).slice(0,100):[];
+   for(const mid of ids)await run(db,'UPDATE direct_messages SET seen=true WHERE id=? AND author=? AND recipient=? AND hidden=0 AND expires>?',mid,peer,id,now());
+   return json({ok:true});
+  }
+  if(!action&&method==='POST'){
+   const d=await body(request),text=safeText(d.text,1000);if(!text||!sharingReviewed(d))return err('Write up to 1,000 characters and check the privacy reminder.');
+   if(/https?:\/\/|www\.|(?:[a-z0-9-]+\.)+(?:com|net|org|nl|io|gg)\b/i.test(text))return err('Links are not supported in private beta messages.');
+   await lockPair(db,id,peer);
+   if(!await dmGate(db,env)||!await dmPeer(db,id,peer))return err('This conversation is no longer available.',404);
+   if(await limited(db,id,'dm-send',40)||await limited(db,id,'dm-minute',8,60000))return err('Please slow down and try again later.',429);
+   const t=now();await run(db,'INSERT INTO direct_messages(id,author,recipient,body,created,expires) VALUES(?,?,?,?,?,?)',uid(),id,peer,text,t,t+30*DAY);return json({ok:true},201);
+  }
+ }
+ const dmDelete=path.match(/^\/api\/dm-message\/([a-f0-9-]{36})$/);
+ if(dmDelete&&method==='DELETE'){
+  const r=await run(db,'DELETE FROM direct_messages WHERE id=? AND (author=? OR recipient=?)',dmDelete[1],id,id);
+  if(!r.meta?.changes)return err('Message unavailable.',404);return json({ok:true});
+ }
  if(path==='/api/report'&&method==='POST'){
   const d=await body(request),reason=safeText(d.reason,300);
-  if(!reason||!['post','profile','comment','story'].includes(d.type)||!validId(d.target))return err('Choose a reason for your report.');
-  let target;if(d.type==='post')target=await canSee(db,id,d.target);else if(d.type==='story')target=await visibleStory(db,id,d.target);else if(d.type==='profile')target=!await unavailable(db,id,d.target)&&await first(db,'SELECT id FROM profiles WHERE id=?',d.target);else {const c=await first(db,'SELECT * FROM comments WHERE id=? AND hidden=0',d.target);target=c&&await canSee(db,id,c.post)&&await first(db,'SELECT 1 AS yes FROM posts WHERE id=? AND comment_visible(?,?,author)',c.post,id,c.author)}
+  if(!reason||!['post','profile','comment','story','message'].includes(d.type)||!validId(d.target))return err('Choose a reason for your report.');
+  let target;if(d.type==='post')target=await canSee(db,id,d.target);else if(d.type==='story')target=await visibleStory(db,id,d.target);else if(d.type==='message')target=await first(db,'SELECT * FROM direct_messages WHERE id=? AND recipient=? AND expires>? AND hidden=0',d.target,id,now());else if(d.type==='profile')target=!await unavailable(db,id,d.target)&&await first(db,'SELECT id FROM profiles WHERE id=?',d.target);else {const c=await first(db,'SELECT * FROM comments WHERE id=? AND hidden=0',d.target);target=c&&await canSee(db,id,c.post)&&await first(db,'SELECT 1 AS yes FROM posts WHERE id=? AND comment_visible(?,?,author)',c.post,id,c.author)}
   if(!target)return err('Item not found.',404);
   const recentReports=await first(db,'SELECT count(*) AS n FROM reports WHERE reporter=? AND created>?',id,now()-3600000);if(recentReports.n>=12)return err('Too many reports this hour. Contact jourhelp@icloud.com for urgent safety issues.',429);
   const prior=await first(db,'SELECT id FROM reports WHERE reporter=? AND target_type=? AND target_id=? AND status=\'open\'',id,d.type,d.target);
-  if(!prior)await run(db,'INSERT INTO reports(id,reporter,target_type,target_id,reason,created) VALUES(?,?,?,?,?,?)',uid(),id,d.type,d.target,reason,now());
+  if(!prior){const reportId=uid();await run(db,'INSERT INTO reports(id,reporter,target_type,target_id,reason,created) VALUES(?,?,?,?,?,?)',reportId,id,d.type,d.target,reason,now());
+   if(d.type==='message')await run(db,'INSERT INTO dm_report_evidence(report,author,recipient,body,expires) VALUES(?,?,?,?,?)',reportId,target.author,id,target.body,now()+30*DAY);
+  }
   return json({ok:true});
  }
  if(path==='/api/moderation/invites'&&method==='GET'&&admin){
@@ -497,7 +578,7 @@ export async function handler(request,env,identity=null){
   else await run(db,"UPDATE signup_control SET community_paused=false,mode='closed' WHERE slot=1");
   return json({ok:true,communityPaused:d.active});
  }
- if(path==='/api/moderation'&&method==='GET'&&admin)return json({reports:await rows(db,`SELECT r.id,r.target_type,r.target_id,r.reason,r.status,r.created,CASE r.target_type WHEN 'post' THEN (SELECT body FROM posts WHERE id=r.target_id) WHEN 'comment' THEN (SELECT body FROM comments WHERE id=r.target_id) WHEN 'story' THEN (SELECT body FROM stories WHERE id=r.target_id) ELSE (SELECT display_name||' @'||handle||' '||bio FROM profiles WHERE id=r.target_id) END AS content FROM reports r ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END,created DESC LIMIT 100`)});
+ if(path==='/api/moderation'&&method==='GET'&&admin)return json({reports:await rows(db,`SELECT r.id,r.target_type,r.target_id,r.reason,r.status,r.created,CASE r.target_type WHEN 'post' THEN (SELECT body FROM posts WHERE id=r.target_id) WHEN 'comment' THEN (SELECT body FROM comments WHERE id=r.target_id) WHEN 'story' THEN (SELECT body FROM stories WHERE id=r.target_id) WHEN 'message' THEN (SELECT body FROM dm_report_evidence WHERE report=r.id AND expires>(extract(epoch from clock_timestamp())*1000)::bigint) ELSE (SELECT display_name||' @'||handle||' '||bio FROM profiles WHERE id=r.target_id) END AS content FROM reports r ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END,created DESC LIMIT 100`)});
  if(path==='/api/safety'&&method==='GET')return json({actions:await rows(db,'SELECT id,target_type,target_id,reason,basis,action,created,appeal,appeal_status FROM moderation_actions WHERE recipient=? ORDER BY created DESC',id)});
  if(path.startsWith('/api/appeal/')&&method==='POST'){
   const actionId=path.split('/').pop(),d=await body(request),appeal=safeText(d.appeal,1200);if(!appeal)return err('Explain why the action should be reviewed.');
@@ -508,7 +589,7 @@ export async function handler(request,env,identity=null){
  if(path.startsWith('/api/moderation/appeal/')&&method==='POST'&&admin){
   const aid=path.split('/').pop(),d=await body(request),reason=safeText(d.reason,1000),a=await first(db,"SELECT * FROM moderation_actions WHERE id=? AND appeal_status='open'",aid);
   if(!a||!reason||!['upheld','restored'].includes(d.action))return err('Choose an appeal decision with reasons.');
-  if(d.action==='restored'){const tables={post:'posts',comment:'comments',story:'stories'},table=tables[a.target_type];if(!table)return err('This item cannot be restored.');const item=await first(db,'SELECT id FROM '+table+' WHERE id=?'+(table==='stories'?' AND expires>?':''),...([a.target_id,...(table==='stories'?[now()]:[])]));if(!item)return err('The item was deleted or the story expired; it cannot be restored.');await run(db,'UPDATE '+table+' SET hidden=0 WHERE id=?',a.target_id)}
+  if(d.action==='restored'){const tables={post:'posts',comment:'comments',story:'stories',message:'direct_messages'},table=tables[a.target_type];if(!table)return err('This item cannot be restored.');const item=await first(db,'SELECT id FROM '+table+' WHERE id=?'+(['stories','direct_messages'].includes(table)?' AND expires>?':''),...([a.target_id,...(['stories','direct_messages'].includes(table)?[now()]:[])]));if(!item)return err('The item was deleted or the story expired; it cannot be restored.');await run(db,'UPDATE '+table+' SET hidden=0 WHERE id=?',a.target_id)}
   await run(db,'UPDATE moderation_actions SET appeal_status=? WHERE id=?',d.action+': '+reason,aid);
   return json({ok:true});
  }
@@ -536,7 +617,12 @@ export async function handler(request,env,identity=null){
  if(path.startsWith('/api/moderation/')&&method==='POST'&&admin){
   const reportId=path.split('/').pop(),d=await body(request),r=await first(db,'SELECT * FROM reports WHERE id=?',reportId),reason=safeText(d.reason,1200),basis=safeText(d.basis,300);
   if(!r||!['dismiss','hide','remove'].includes(d.action)||!reason||!basis)return err('Provide a reason and rule or legal basis for your decision.');
-  if(['hide','remove'].includes(d.action)){
+  if(['hide','remove'].includes(d.action)&&r.target_type==='message'){
+   const item=await first(db,'SELECT author FROM dm_report_evidence WHERE report=? AND expires>?',reportId,now());
+   if(!item)return err('Reported message evidence is no longer available.',404);
+   if(d.action==='remove')await run(db,'DELETE FROM direct_messages WHERE id=?',r.target_id);else await run(db,'UPDATE direct_messages SET hidden=1 WHERE id=?',r.target_id);
+   await recordModeration(db,{recipient:item.author,type:'message',target:r.target_id,reason,basis,action:d.action==='remove'?'Message removed by human moderator':'Message hidden by human moderator'});
+  }else if(['hide','remove'].includes(d.action)){
    const tables={post:'posts',comment:'comments',story:'stories'},table=tables[r.target_type];if(!table)return err('Profile reports require manual review of membership and a documented reason.');
    const item=await first(db,'SELECT author FROM '+table+' WHERE id=?',r.target_id);if(!item)return err('Content is no longer available.',404);
    if(d.action==='remove')await run(db,'DELETE FROM '+table+' WHERE id=?',r.target_id);else await run(db,'UPDATE '+table+' SET hidden=1 WHERE id=?',r.target_id);

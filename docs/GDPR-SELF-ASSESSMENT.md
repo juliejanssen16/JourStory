@@ -86,3 +86,7 @@ No outside legal service was contacted, paid subscriptions added, or acceptance 
 
 ### Later scope note
 The owner selected a possible instant-registration configuration. The separately scoped [instant-registration assessment](INSTANT-SIGNUP-ASSESSMENT.md) is a draft with outstanding release gates. This original selected-adult assessment does not authorize that wider audience.
+
+### Optional direct messaging scope (23:09 CET, 22 December 2026)
+
+The no-DM boundary above remains the default. The separately scoped [mutual-follower messaging review](DM-SAFETY-REVIEW.md) describes the optional text-only expansion for the known-adult invitation pilot. The owner must review and activate it separately; each member must opt in. Unrestricted enrollment and messaging remain outside that review.

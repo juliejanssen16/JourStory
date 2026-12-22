@@ -3,7 +3,7 @@ import {build} from 'esbuild';
 fs.rmSync('dist',{recursive:true,force:true});fs.mkdirSync('dist',{recursive:true});
 for(const f of ['style.css','config.js','favicon.svg','_headers'])fs.copyFileSync('web/'+f,'dist/'+f);
 fs.copyFileSync('web/page.html','dist/index.html');
-fs.writeFileSync('dist/client.js',['storage.js','legal-ui.js','auth-ui.js','client.js'].map(x=>fs.readFileSync('web/'+x,'utf8')).join('\n'));
+fs.writeFileSync('dist/client.js',['storage.js','legal-ui.js','auth-ui.js','dm-ui.js','client.js'].map(x=>fs.readFileSync('web/'+x,'utf8')).join('\n'));
 await build({entryPoints:['web/auth.js'],bundle:true,minify:true,format:'iife',platform:'browser',outfile:'dist/auth.js',target:['es2022'],legalComments:'eof'});
 fs.writeFileSync('dist/.nojekyll','');fs.copyFileSync('CNAME','dist/CNAME');
 // Dashboard-ready single-file version preserves the same tested modules and external npm imports.
