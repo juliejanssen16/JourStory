@@ -1,0 +1,12 @@
+import vm from 'node:vm';import fs from 'node:fs';import assert from 'node:assert/strict';
+const handlers={};const context={document:{querySelector(){return{}},addEventListener(k,fn){(handlers[k]??=[]).push(fn)}},window:{},setInterval(){},setTimeout(){},clearTimeout(){},JSAuth:{}};vm.createContext(context);
+for(const f of ['gif-catalog.js','gif-ui.js','dm-ui.js','client.js'])vm.runInContext(fs.readFileSync('web/'+f,'utf8').replace(/\ninit\(\);\s*$/,''),context);
+const count=vm.runInContext('Object.keys(GIF_CATALOG).length',context);assert.equal(count,20);
+assert.equal(context.gifMarkup('https://evil.test/gif'),'');assert.equal(context.gifMarkup('__proto__'),'');assert.match(context.gifMarkup('heart'),/data:image\/png;base64/);assert.doesNotMatch(context.gifMarkup('heart'),/data:image\/gif;base64/);
+assert.match(context.gifMarkup('heart'),/Play GIF: Sending love/);assert.match(context.gifChoices('coffee'),/Coffee time/);assert.doesNotMatch(context.gifChoices('coffee'),/Sending love/);
+vm.runInContext("state.me={id:'a',display_name:'Owner'}",context);
+assert.match(context.composer(),/data-gif-key="post"/);assert.match(context.commentForm('post'),/data-gif-key="comment:post:/);
+assert.match(context.dmThreadMarkup([{id:'m',author:'a',body:'',gif_id:'coffee',created:Date.now()}]),/Play GIF: Coffee time/);
+assert.match(context.profileCover({id:'a',banner_gif:'sparkle',gradient:[]}),/gif-cover/);assert.doesNotMatch(context.profileCover({id:'a',banner_gif:null,gradient:[]}),/gif-cover/);
+assert.match(context.gifControl('banner','heart'),/name="gifId" value="heart"/);
+console.log('Verified local sticker catalogue, search, safe IDs, static preview, and controls for all four locations.');
