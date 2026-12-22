@@ -1,0 +1,13 @@
+import vm from 'node:vm';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const handlers={},button={textContent:'Continue',disabled:false,addEventListener:(k,fn)=>handlers[k]=fn},errorBox={textContent:''},listeners={};
+const state={termsVersion:'server-2'},checked={ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true};
+const form={reportValidity:()=>true,querySelector(sel){if(sel==='button[type=submit]')return button;if(sel==='.error-text')return errorBox;if(sel==='fieldset[data-terms-version]')return {dataset:{termsVersion:'server-2'}};const name=sel.match(/name="(.*?)"/)?.[1];return name?{checked:checked[name]}:null},addEventListener:(k,fn)=>listeners[k]=fn};
+const context={state,document:{addEventListener(){}},window:{},e:v=>String(v)};
+vm.createContext(context);vm.runInContext(fs.readFileSync('web/legal-ui.js','utf8'),context);
+const result=context.acceptancePayload(form);assert.equal(JSON.stringify(result),JSON.stringify({ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,version:'server-2'}));
+checked.acceptTerms=false;assert.equal(context.acceptancePayload(form).acceptTerms,false);checked.acceptTerms=true;
+let calls=0;context.bindPolicyForm(form,async f=>{calls++;assert.equal(context.acceptancePayload(f).version,'server-2');});
+const ev={preventDefault(){},stopImmediatePropagation(){}};await handlers.click(ev);await listeners.submit(ev);assert.equal(calls,2);assert.equal(button.disabled,false);
+assert.ok(context.legalChecks().includes('data-terms-version="server-2"'));console.log('Verified explicit checkbox booleans, live policy version, click/keyboard submission and duplicate prevention.');

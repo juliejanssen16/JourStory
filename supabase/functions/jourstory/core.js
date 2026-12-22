@@ -194,7 +194,8 @@ export async function handler(request,env,identity=null){
  if(method!=='GET'&&!isTrustedWrite(request,env))return err('That action must come from JourStory.',403);
  if(path==='/api/accept'&&method==='POST'){
   if(!me)return err('Create your profile first.',403);const d=await body(request);
-  if(d.ageConfirmed!==true||d.acceptTerms!==true||d.privacyAcknowledged!==true||d.version!==TERMS_VERSION)return err('Confirm you are 18 or older and accept the current community terms.');
+  if(d.version!==TERMS_VERSION)return err('The policy has changed. Reload JourStory to review the current version and confirm again.',409);
+  if(d.ageConfirmed!==true||d.acceptTerms!==true||d.privacyAcknowledged!==true)return err('Check all three required boxes before continuing.');
   await run(db,'UPDATE profiles SET age_confirmed=1,accepted_version=?,accepted_at=? WHERE id=?',TERMS_VERSION,now(),me.id);
   return json({ok:true});
  }
@@ -203,7 +204,7 @@ export async function handler(request,env,identity=null){
   const d=await body(request),handle=typeof d.handle==='string'?d.handle.trim().toLowerCase():'',display=safeText(d.display_name,45),bio=safeText(d.bio||'',220),color=colors.includes(d.color)?d.color:'rose';
   if(!/^[a-z0-9_]{3,24}$/.test(handle))return err('Choose a handle with 3–24 letters, numbers or underscores.');
   if(!display||bio===null)return err('Enter a display name and a bio of at most 220 characters.');
-  if(!accepted(me)&&(d.ageConfirmed!==true||d.acceptTerms!==true||d.privacyAcknowledged!==true||d.version!==TERMS_VERSION))return err('Confirm you are 18 or older and accept the current community terms.');
+  if(!accepted(me)){if(d.version!==TERMS_VERSION)return err('The policy has changed. Reload JourStory to review the current version and confirm again.',409);if(d.ageConfirmed!==true||d.acceptTerms!==true||d.privacyAcknowledged!==true)return err('Check all three required boxes before continuing.');}
   const existing=await first(db,'SELECT id FROM profiles WHERE handle=?',handle);
   if(existing&&existing.id!==me?.id)return err('That handle is already taken.',409);
   try{

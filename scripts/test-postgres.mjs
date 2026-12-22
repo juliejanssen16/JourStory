@@ -11,7 +11,8 @@ async function request(path,auth=null,method='GET',data,moreHeaders={}){
 const ok=async(...args)=>{const r=await request(...args);assert.ok(r.status<300,JSON.stringify(r));return r.data};
 assert.equal((await ok('/api/me')).signedIn,false);
 const terms={ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,version:'2026-12-22-email-2'};
-assert.equal((await request('/api/profile','u1','POST',{handle:'alice',display_name:'Alice'})).status,400);
+assert.equal((await request('/api/profile','u1','POST',{handle:'alice',display_name:'Alice',version:terms.version})).status,400);
+assert.equal((await request('/api/profile','u1','POST',{handle:'alice',display_name:'Alice',...terms,version:'old'})).status,409);
 assert.equal((await ok('/api/legal')).age,18);
 assert.equal((await request('/api/feed')).status,401);
 assert.equal((await request('/api/profile','u1','POST',{handle:'alice',display_name:'Alice'},{origin:'https://evil.test'})).status,403);
