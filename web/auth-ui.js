@@ -10,16 +10,36 @@ function authDialog(mode='signin'){
  (reset||signup?'<button class="text-button" data-auth-action="signin">Back to sign in</button>':'<button class="text-button" data-auth-action="reset">Forgot password?</button>')+
  (config.registrationOpen&&config.emailRegistration&&!signup&&!reset?'<button class="text-button" data-auth-action="signup">Create an account</button>':'')+'</div>'+
  (!config.registrationOpen?'<p class="fineprint">New account registration is currently paused.</p>':''));
+ bindAuthForm(document.querySelector('#jourstory-auth-form'));
 }
-function recoveryDialog(){dialog('Choose a new password','<form id="jourstory-recovery-form"><div class="field"><label for="new-password">New password</label><input id="new-password" name="password" type="password" minlength="15" maxlength="128" required autocomplete="new-password"></div><p class="error-text" role="alert"></p><button class="primary" type="submit">Update password</button></form>')}
+function recoveryDialog(){dialog('Choose a new password','<form id="jourstory-recovery-form"><div class="field"><label for="new-password">New password</label><input id="new-password" name="password" type="password" minlength="15" maxlength="128" required autocomplete="new-password"></div><p class="error-text" role="alert"></p><button class="primary" type="submit">Update password</button></form>');bindAuthForm(document.querySelector('#jourstory-recovery-form'))}
 window.addEventListener('jourstory-recovery',()=>recoveryDialog());
 document.addEventListener('click',async ev=>{
  const b=ev.target.closest('[data-auth-action]');if(!b)return;ev.preventDefault();ev.stopImmediatePropagation();
  try{if(b.dataset.authAction==='signout')await JSAuth.signOut();else if(b.dataset.authAction==='google')await JSAuth.google();else authDialog(b.dataset.authAction)}catch(error){toast(error.message)}
 });
-document.addEventListener('submit',async ev=>{
- const f=ev.target;if(!['jourstory-auth-form','jourstory-recovery-form'].includes(f.id))return;ev.preventDefault();ev.stopImmediatePropagation();
- const d=Object.fromEntries(new FormData(f)),b=f.querySelector('button[type=submit]');b.disabled=true;const errorBox=f.querySelector('.error-text');
- try{let message;if(f.id==='jourstory-recovery-form')message=await JSAuth.changePassword(d.password);else if(f.dataset.mode==='signup')message=await JSAuth.signUp(d.email,d.password);else if(f.dataset.mode==='reset')message=await JSAuth.reset(d.email);else await JSAuth.signIn(d.email,d.password);
- if(message){dismiss();toast(message)}}catch(error){errorBox.textContent=error.message}finally{b.disabled=false}
-});
+// Bind directly to each rendered form, rather than relying on a global delegated
+// submission listener shared with all unrelated social and consent forms.
+function bindAuthForm(form){
+ if(!form)return;
+ const button=form.querySelector('button[type=submit]'),errorBox=form.querySelector('.error-text');
+ let pending=false;
+ const submit=async ev=>{
+  ev.preventDefault();ev.stopImmediatePropagation();
+  if(pending||!form.reportValidity())return;
+  const email=form.querySelector('[name=email]')?.value.trim(),password=form.querySelector('[name=password]')?.value;
+  pending=true;button.disabled=true;const original=button.textContent;
+  button.textContent='Please wait…';errorBox.textContent='';
+  try{
+   let message;
+   if(form.id==='jourstory-recovery-form')message=await JSAuth.changePassword(password);
+   else if(form.dataset.mode==='signup')message=await JSAuth.signUp(email,password);
+   else if(form.dataset.mode==='reset')message=await JSAuth.reset(email);
+   else{await JSAuth.signIn(email,password);dismiss();toast('Signed in.');await init();return;}
+   if(message){dismiss();toast(message)}
+  }catch(error){errorBox.textContent=error?.message||'Sign-in failed. Please try again.'}
+  finally{pending=false;button.disabled=false;button.textContent=original}
+ };
+ form.addEventListener('submit',submit);
+ button.addEventListener('click',submit);
+}
