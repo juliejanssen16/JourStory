@@ -94,6 +94,18 @@ assert.equal((await request('/api/dm/'+b.profile.id,'u1','POST',{text:'https://e
 await ok('/api/dm/'+b.profile.id,'u1','POST',{text:'Synthetic friendly message',privacyReviewed:true});
 const msg=(await ok('/api/dm/'+a.profile.id,'u2')).messages[0];
 assert.equal(msg.body,'Synthetic friendly message');
+const dmReactPath='/api/dm-message/'+msg.id+'/reaction';
+assert.equal((await request(dmReactPath,null,'POST',{emoji:'❤️'})).status,401);
+assert.equal((await request(dmReactPath,'u2','POST',{emoji:'invalid'})).status,400);
+assert.deepEqual((await ok(dmReactPath,'u2','POST',{emoji:'❤️'})).reactions,[{emoji:'❤️',count:1,selected:true}]);
+assert.deepEqual((await ok(dmReactPath,'u1','POST',{emoji:'❤️'})).reactions,[{emoji:'❤️',count:2,selected:true}]);
+assert.deepEqual((await ok(dmReactPath,'u1','POST',{emoji:'❤️'})).reactions,[{emoji:'❤️',count:2,selected:true}]);
+assert.deepEqual((await ok('/api/dm/'+a.profile.id,'u2')).messages[0].reactions,[{emoji:'❤️',count:2,selected:true}]);
+assert.ok((await ok('/api/export','u2')).directMessageReactions.some(r=>r.message===msg.id&&r.emoji==='❤️'));
+const differentDm=(await ok(dmReactPath,'u2','POST',{emoji:'🥰'})).reactions;
+assert.equal(differentDm.find(r=>r.emoji==='🥰').selected,true);assert.equal(differentDm.find(r=>r.emoji==='❤️').count,1);
+assert.deepEqual((await ok(dmReactPath,'u2','POST',{emoji:null})).reactions,[{emoji:'❤️',count:1,selected:false}]);
+
 assert.equal((await ok('/api/dm','u2')).peers[0].unread,1);
 await ok('/api/dm/'+a.profile.id+'/read','u2','POST',{ids:[msg.id]});
 assert.equal((await ok('/api/dm','u2')).peers[0].unread,0);
@@ -104,6 +116,9 @@ const dmReport=(await ok('/api/moderation','u1')).reports.find(r=>r.target_type=
 assert.equal(dmReport.content,msg.body);
 await ok('/api/dm-message/'+msg.id,'u1','DELETE');
 assert.equal((await ok('/api/dm/'+a.profile.id,'u2')).messages.length,0);
+assert.equal((await request(dmReactPath,'u2','POST',{emoji:'❤️'})).status,404);
+assert.equal((await env.pg.query('SELECT count(*)::int AS n FROM dm_reactions WHERE message=$1',[msg.id])).rows[0].n,0);
+
 assert.equal((await ok('/api/moderation','u1')).reports.find(r=>r.id===dmReport.id).content,msg.body);
 await ok('/api/moderation/'+dmReport.id,'u1','POST',{action:'dismiss',reason:'Synthetic report',basis:'Test'});
 await env.pg.query('DELETE FROM reports WHERE id=$1',[dmReport.id]);

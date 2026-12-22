@@ -79,6 +79,13 @@ async function dmPeer(db,id,peer){
  WHERE p.id=? AND p.dm_enabled AND p.age_confirmed=1 AND p.accepted_version=?
  AND approved_viewer(?,p.id) AND approved_viewer(p.id,?)`,peer,TERMS_VERSION,id,id);
 }
+async function dmReactionRows(db,viewer,messages){
+ if(!messages.length)return [];
+ return rows(db,`SELECT r.message,r.emoji,count(*) AS count,bool_or(r.actor=?) AS selected
+ FROM dm_reactions r JOIN direct_messages m ON m.id=r.message
+ WHERE r.message IN (${messages.map(()=>'?').join(',')}) AND (m.author=? OR m.recipient=?)
+ AND (r.actor=m.author OR r.actor=m.recipient) AND m.hidden=0 AND m.expires>? GROUP BY r.message,r.emoji`,viewer,...messages,viewer,viewer,now());
+}
 async function notice(db,target,actor,kind,post=null,comment=null){
  if(actor===target)return;
  // At most one notice per matching interaction, so re-liking cannot flood a notification list.
@@ -278,7 +285,7 @@ export async function handler(request,env,identity=null){
   const profile={...publicProfile(me),accepted_version:me.accepted_version,accepted_at:me.accepted_at,age_confirmed:!!me.age_confirmed,privacy_paused_at:me.privacy_paused_at||null,avatar:me.avatar_key?'/media/export/avatar/'+id:null,dm_enabled:!!me.dm_enabled};
   const posts=await rows(db,'SELECT id,body,alt,created,hidden,(image_key IS NOT NULL) AS has_image FROM posts WHERE author=?',id);
   const stories=await rows(db,'SELECT id,body,alt,created,expires,hidden,(image_key IS NOT NULL) AS has_image FROM stories WHERE author=? AND expires>?',id,now());
-  return json({exported:new Date().toISOString(),account:{email:identity.email,auth_id:identity.id,emailVerified:identity.emailConfirmed},profile,posts:posts.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/post/'+p.id:null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,parent_id,reply_depth,body,created,hidden FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),commentReactions:await rows(db,'SELECT comment,emoji,created FROM comment_reactions WHERE actor=?',id),directMessages:await rows(db,'SELECT id,author,recipient,body,created,expires,seen FROM direct_messages WHERE (author=? OR recipient=?) AND expires>? AND (hidden=0 OR author=?)',id,id,now(),id),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),followers:await rows(db,'SELECT actor,created FROM following WHERE target=?',id),followRequests:await rows(db,'SELECT actor,target,created FROM follow_requests WHERE actor=? OR target=?',id,id),connectionCode:await first(db,'SELECT created,expires FROM connection_codes WHERE target=? AND expires>?',id,now()),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,kind,name,email,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account and are restricted to your own media. Expired and hidden media are not available through these links; use the privacy contact if you need other retained information.'});
+  return json({exported:new Date().toISOString(),account:{email:identity.email,auth_id:identity.id,emailVerified:identity.emailConfirmed},profile,posts:posts.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/post/'+p.id:null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,parent_id,reply_depth,body,created,hidden FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),commentReactions:await rows(db,'SELECT comment,emoji,created FROM comment_reactions WHERE actor=?',id),directMessages:await rows(db,'SELECT id,author,recipient,body,created,expires,seen FROM direct_messages WHERE (author=? OR recipient=?) AND expires>? AND (hidden=0 OR author=?)',id,id,now(),id),directMessageReactions:await rows(db,'SELECT r.message,r.emoji,r.created FROM dm_reactions r JOIN direct_messages m ON m.id=r.message WHERE r.actor=? AND m.expires>?',id,now()),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),followers:await rows(db,'SELECT actor,created FROM following WHERE target=?',id),followRequests:await rows(db,'SELECT actor,target,created FROM follow_requests WHERE actor=? OR target=?',id,id),connectionCode:await first(db,'SELECT created,expires FROM connection_codes WHERE target=? AND expires>?',id,now()),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,kind,name,email,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account and are restricted to your own media. Expired and hidden media are not available through these links; use the privacy contact if you need other retained information.'});
  }
  if(path.startsWith('/media/export/')&&method==='GET'){const m=path.match(/^\/media\/export\/(avatar|post|story)\/([a-f0-9-]{36})$/);if(!m||!env.BUCKET)return err('Not found.',404);let key;if(m[1]==='avatar'&&m[2]===id)key=me.avatar_key;else if(m[1]==='post')key=(await first(db,'SELECT image_key FROM posts WHERE id=? AND author=? AND hidden=0',m[2],id))?.image_key;else if(m[1]==='story')key=(await first(db,'SELECT image_key FROM stories WHERE id=? AND author=? AND hidden=0 AND expires>?',m[2],id,now()))?.image_key;if(!key)return err('Not found.',404);const o=await env.BUCKET.get(key);if(!o)return err('Not found.',404);return new Response(o.body,{headers:{...headers,'content-type':o.httpMetadata?.contentType||'image/jpeg','cache-control':'private, no-store','content-disposition':'attachment'}});}
  if(!['/api/account','/api/safety'].includes(path)&&!path.startsWith('/api/appeal/')&&!accepted(me)){
@@ -506,7 +513,7 @@ export async function handler(request,env,identity=null){
   const partner=await dmPeer(db,id,peer);if(!partner)return err('This conversation is unavailable. Both members must approve each other and enable messages.',404);
   if(!action&&method==='GET'){
    const messages=await rows(db,`SELECT id,author,body,created,expires,seen FROM direct_messages WHERE ((author=? AND recipient=?) OR (author=? AND recipient=?)) AND hidden=0 AND expires>? ORDER BY created DESC,id DESC LIMIT 100`,id,peer,peer,id,now());
-   return json({peer:partner,messages:messages.reverse()});
+   const reactions=await dmReactionRows(db,id,messages.map(m=>m.id));return json({peer:partner,messages:messages.reverse().map(m=>({...m,reactions:reactionList(reactions.filter(r=>r.message===m.id))}))});
   }
   if(action==='read'&&method==='POST'){
    const d=await body(request),ids=Array.isArray(d.ids)?d.ids.filter(validId).slice(0,100):[];
@@ -521,6 +528,23 @@ export async function handler(request,env,identity=null){
    if(await limited(db,id,'dm-send',40)||await limited(db,id,'dm-minute',8,60000))return err('Please slow down and try again later.',429);
    const t=now();await run(db,'INSERT INTO direct_messages(id,author,recipient,body,created,expires) VALUES(?,?,?,?,?,?)',uid(),id,peer,text,t,t+30*DAY);return json({ok:true},201);
   }
+ }
+ const dmReact=path.match(/^\/api\/dm-message\/([a-f0-9-]{36})\/reaction$/);
+ if(dmReact&&method==='POST'){
+  if(!await dmGate(db,env)||!me.dm_enabled)return err('Messaging is not enabled.',403);
+  const mid=dmReact[1],m=await first(db,'SELECT author,recipient FROM direct_messages WHERE id=? AND (author=? OR recipient=?) AND hidden=0 AND expires>?',mid,id,id,now());
+  if(!m)return err('Message unavailable.',404);
+  const peer=m.author===id?m.recipient:m.author;
+  await lockPair(db,id,peer);
+  if(!await dmPeer(db,id,peer)||!await dmGate(db,env))return err('Message unavailable.',404);
+  const d=await body(request);
+  if(d.emoji!==null&&!commentEmojis.includes(d.emoji))return err('Choose a supported reaction.');
+  if(d.emoji===null)await run(db,'DELETE FROM dm_reactions WHERE message=? AND actor=?',mid,id);
+  else{
+   if(await limited(db,id,'dm-reaction',60))return err('Please slow down your interactions.',429);
+   await run(db,'INSERT INTO dm_reactions(message,actor,emoji,created) SELECT id,?,?,? FROM direct_messages WHERE id=? AND (author=? OR recipient=?) AND hidden=0 AND expires>? ON CONFLICT(message,actor) DO UPDATE SET emoji=excluded.emoji,created=excluded.created',id,d.emoji,now(),mid,id,id,now());
+  }
+  return json({reactions:reactionList(await dmReactionRows(db,id,[mid]))});
  }
  const dmDelete=path.match(/^\/api\/dm-message\/([a-f0-9-]{36})$/);
  if(dmDelete&&method==='DELETE'){
