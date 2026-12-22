@@ -81,14 +81,22 @@
       },
       "paragraphs": {
         "en": [
-          "JourStory does not include advertising trackers, analytics scripts or third-party advertising cookies. It uses necessary account/security/session technology provided by the hosting and sign-in services. An optional preference, such as display comfort, may be saved on your device if you choose to remember it.",
-          "You can clear locally saved settings using the available controls or browser settings. No non-essential storage that requires consent should run without it. Before public launch we must check the actual network requests, cookie/storage inventory, durations and provider access, and publish the verified details. If we add non-essential cookies or trackers, we must ask for separate valid consent with an equally easy rejection and withdrawal option before they run."
+          "JourStory contains no advertising or analytics trackers. ChatGPT Sites provides sign-in and security technology necessary to operate the service. JourStory does not create its own tracking cookies. A first-visit privacy popup offers equal choices; you can dismiss it without permitting optional storage.",
+          "The device preference record (jourstory-storage-choice-v1) stores only your choice and its date; it is honored for 180 days and an expired choice is cleared on your next visit. It is used to honor your preference and avoid asking again unnecessarily. If you choose Allow comfort settings, JourStory remembers your low-stimulation mode in jourstory-comfort on this device. Optional comfort storage is not read or written without an active opt-in. The choice is not sent to JourStory’s server.",
+          "Choose Use essential only in the popup or under Cookie choices in Settings or the footer to withdraw optional saving and clear the stored comfort preference. If storage is unavailable, the choice applies only to the current visit. You can also clear site storage in your browser. Provider cookie names, duration and access must be verified before public launch; your ChatGPT account storage and preferences are managed separately."
         ],
         "nl": [
-          "JourStory bevat geen reclametrackers, analysescripts of advertentiecookies van derden. De dienst gebruikt noodzakelijke account-, beveiligings- en sessietechnologie van hosting- en aanmelddiensten. Een optionele voorkeur, zoals weergavecomfort, kan op je apparaat worden opgeslagen als je kiest om die te onthouden.",
-          "Je kunt lokale instellingen wissen via de beschikbare instellingen of je browser. Niet-noodzakelijke opslag waarvoor toestemming vereist is, mag niet zonder die toestemming plaatsvinden. Voor openbare lancering controleren we de daadwerkelijke netwerkverzoeken, cookies en opslag, bewaartermijnen en toegang door aanbieders en publiceren we de geverifieerde gegevens. Als we niet-noodzakelijke cookies of trackers toevoegen, vragen we vooraf afzonderlijke geldige toestemming, met een even eenvoudige mogelijkheid om te weigeren en in te trekken."
+          "JourStory bevat geen reclame- of analysetrackers. ChatGPT Sites verzorgt aanmeld- en beveiligingstechnologie die nodig is voor de werking van de dienst. JourStory maakt zelf geen trackingcookies. Bij het eerste bezoek verschijnt een privacypopup met gelijkwaardige keuzes; je kunt deze sluiten zonder optionele opslag toe te staan.",
+          "Het lokale keuzerecord (jourstory-storage-choice-v1) bevat alleen je keuze en de datum; deze keuze geldt 180 dagen en wordt na afloop bij je volgende bezoek gewist. Het is bedoeld om je keuze te respecteren en niet telkens opnieuw te vragen. Als je Comfortinstellingen toestaan kiest, bewaart JourStory je prikkelarme modus in jourstory-comfort op dit apparaat. Optionele comfortopslag wordt niet gelezen of geschreven zonder actieve toestemming. De keuze wordt niet naar de JourStory-server gestuurd.",
+          "Kies Alleen noodzakelijk in de popup of bij Cookiekeuzes in Instellingen of de voettekst om optionele opslag in te trekken en de opgeslagen comfortvoorkeur te wissen. Als opslag niet beschikbaar is, geldt de keuze alleen voor dit bezoek. Je kunt ook websiteopslag wissen in je browser. Namen, duur en toegang van cookies van de aanbieder moeten vóór openbare lancering worden gecontroleerd; ChatGPT-accountopslag en -voorkeuren worden apart beheerd."
         ]
-      }
+      },
+      "links": [
+        {
+          "text": "Dutch Data Protection Authority / Autoriteit Persoonsgegevens",
+          "url": "https://autoriteitpersoonsgegevens.nl/themas/internet-slimme-apparaten/cookies"
+        }
+      ]
     },
     {
       "id": "community",
@@ -156,5 +164,6 @@
       "en": "I acknowledge the privacy notice.",
       "nl": "Ik neem kennis van de privacyverklaring."
     }
-  }
+  },
+  "cookieNoticeVersion": "2026-12-22-cookie-1"
 }
