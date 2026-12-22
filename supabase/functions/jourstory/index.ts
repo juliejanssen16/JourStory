@@ -35,8 +35,16 @@ Deno.serve(async(request:Request)=>{
  const path=original.pathname.replace(/^\/(?:functions\/v1\/)?jourstory(?=\/|$)/,"")||"/";
  if(request.method==="OPTIONS")return origins.includes(origin)?new Response(null,{status:204,headers:cors(origin)}):out(origin,403,{error:"Origin not allowed."});
  if(origin&&!origins.includes(origin))return out(origin,403,{error:"Origin not allowed."});
- const cron = path==="/api/maintenance-job"&&request.method==="POST"&&!origin
-  && await secretMatches(request.headers.get("x-jourstory-cron")||"",cfg("JOURSTORY_CRON_SECRET"));
+ let cron=false;
+ if(path==="/api/maintenance-job"&&request.method==="POST"&&!origin){
+  const supplied=request.headers.get("x-jourstory-cron")||"";
+  if(supplied.length===64&&/^[a-f0-9]+$/.test(supplied)){
+   try{
+    const rows=await sql`SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name='jourstory_cron_secret' LIMIT 1`;
+    cron=await secretMatches(supplied,rows[0]?.decrypted_secret||"");
+   }catch{cron=false;}
+  }
+ }
  if(path==="/api/maintenance-job"&&!cron)return out(origin,403,{error:"Maintenance authorization required."});
  const normalized=new URL("https://jourstory.nl"+path+original.search);
  const req=new Request(normalized,{method:request.method,headers:request.headers,body:request.method==="GET"||request.method==="HEAD"?undefined:request.body});
