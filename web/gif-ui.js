@@ -30,3 +30,5 @@ document.addEventListener('click',ev=>{
  const picker=control.querySelector('.gif-picker');if(picker.hidden){picker.innerHTML='<label class="field"><span>Find a GIF</span><input type="search" data-gif-search placeholder="Love, happy, coffee…"></label><p class="fineprint">Original JourStory stickers · no external GIF services. Motion plays only when requested.</p><div class="gif-grid">'+gifChoices()+'</div>';picker.hidden=false;b.setAttribute('aria-expanded','true');picker.querySelector('input').focus();}else{picker.hidden=true;b.setAttribute('aria-expanded','false');}
 });
 document.addEventListener('input',ev=>{if(ev.target.matches('[data-gif-search]'))ev.target.closest('.gif-picker').querySelector('.gif-grid').innerHTML=gifChoices(ev.target.value);});
+// Search input is inside a composer: Enter must not accidentally submit it.
+document.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&ev.target.matches('[data-gif-search]'))ev.preventDefault()});

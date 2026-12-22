@@ -9,4 +9,5 @@ assert.match(context.composer(),/data-gif-key="post"/);assert.match(context.comm
 assert.match(context.dmThreadMarkup([{id:'m',author:'a',body:'',gif_id:'coffee',created:Date.now()}]),/Play GIF: Coffee time/);
 assert.match(context.profileCover({id:'a',banner_gif:'sparkle',gradient:[]}),/gif-cover/);assert.doesNotMatch(context.profileCover({id:'a',banner_gif:null,gradient:[]}),/gif-cover/);
 assert.match(context.gifControl('banner','heart'),/name="gifId" value="heart"/);
+let prevented=false;handlers.keydown[0]({key:'Enter',target:{matches:q=>q==='[data-gif-search]'},preventDefault(){prevented=true}});assert.equal(prevented,true);
 console.log('Verified local sticker catalogue, search, safe IDs, static preview, and controls for all four locations.');
