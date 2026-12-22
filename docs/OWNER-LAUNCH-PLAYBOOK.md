@@ -5,13 +5,13 @@ Draft operational record for a Netherlands-based personal hobby project. Updated
 | Item | Status |
 | --- | --- |
 | Operator | Julie Janssen, personal hobby project in the Netherlands; no separate registered company claimed |
-| Contact | jourhelp@icloud.com selected; actual monitoring and timely replies need verification |
+| Contact | jourhelp@icloud.com selected; Julie confirmed she can monitor both email and in-app moderation. Timely reply delivery still needs a controlled dry run. |
 | Age policy | 18+, self-declaration (not proof of age); do not collect ID copies by default |
 | Audience | Initially owner-private; no real-data testers until the applicable safeguards are ready |
 | Provider | ChatGPT Sites for verified visitor identity and Cloudflare-backed runtime, D1 database and R2 media storage |
 | Processor contract | [Sites Terms](https://openai.com/policies/chatgpt-sites-terms/) and [Sites DPA](https://openai.com/policies/chatgpt-sites-data-processing-addendum/), including section 4.1 transfer safeguards; verify the exact agreement applicable to the owner's account and actual provider facts |
 | Automated cleanup | Local Worker scheduled-handler tests pass; independent hosted scheduling has **not** been configured |
-| Support hours | Not established; no 24/7 promise |
+| Support hours | Owner confirmed she can monitor both email and moderation; response coverage and backup plan to be established, no 24/7 promise |
 | Monetization | No payment features or advertising presently built into JourStory; reassess business and other legal obligations if economic activity begins |
 
 Before public launch: review [KVK's business criteria](https://www.kvk.nl/starten/moet-ik-mijn-bedrijf-inschrijven-bij-kvk/) against actual facts, determine what correspondence/public disclosure details apply (don't publish a home address without understanding requirements), verify storage/log/backup and transfer specifics with host, establish staffing and escalation, and seek qualified Dutch privacy/legal review. The [AP guidance](https://autoriteitpersoonsgegevens.nl/themas/basis-avg/avg-algemeen/verantwoordingsplicht) and [ACM guidance](https://www.acm.nl/nl/digitale-economie/online-diensten-aanbieden/tussenhandeldiensten) explain responsibilities; see the full [launch checklist](EU-LAUNCH-CHECKLIST.md). Applicability of the DSA also depends on the nature of the service and its economic activity, not merely its title or audience.
@@ -108,7 +108,9 @@ Prior to opening registration, confirm the public custom domain, verify delivery
 - [x] Registration lock; verified synthetic rejection of new accounts when closed.
 - [x] Retryable media deletion and orphan detection tests; authenticate and bound cleanup.
 - [ ] Verify periodic private cleanup arrives unattended and record the time; migrate to verified public cleanup before changing registration.
-- [ ] Confirm the owner can monitor the designated email and moderation queue; exercise nonmember reporting, receipt and decision delivery and review. Draft buttons help prepare messages, never send them automatically.
+- [x] Owner confirmed she can monitor the designated email and moderation queue.\n- [ ] Exercise nonmember reporting, receipt and decision delivery and review. Draft buttons help prepare messages, never send them automatically.
 - [ ] Document actual provider cookies/retention and international transfers; complete risk/legal review, determine disclosures and business/DSA applicability and any required address/other contact route.
 - [ ] Review security with independent personnel, complete DPIA screening and any required DPIA, and test restricted launch with synthetic accounts before accepting real members.
 - [ ] Explicit owner decision to open registration only after the remaining applicable launch checks are done.
+
+**22 December 2026 follow-up:** Owner confirmed monitoring both the designated contact inbox and the Moderation queue. The private maintenance service completed one live authorized run (no errors, queued files or open cases); a six-hour scheduled check has been created. Later scheduled executions are still to be verified. No auto-email responses are sent, and public signup remains closed.
