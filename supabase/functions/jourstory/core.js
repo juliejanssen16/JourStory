@@ -3,7 +3,7 @@ const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:
 const err=(message,status=400)=>json({error:message},status);
 const now=()=>Date.now(), uid=()=>crypto.randomUUID();
 const colors=['rose','lavender','peach','sage','blue','plum'];
-const TERMS_VERSION='2026-12-22-email-2';
+const TERMS_VERSION='2026-12-22-privacy-3';
 const DAY=86400000;
 const accepted=p=>!!p&&p.age_confirmed===1&&p.accepted_version===TERMS_VERSION;
 const first=(db,s,...a)=>db.prepare(s).bind(...a).first();
@@ -11,8 +11,10 @@ const rows=async(db,s,...a)=>(await db.prepare(s).bind(...a).all()).results||[];
 const run=(db,s,...a)=>db.prepare(s).bind(...a).run();
 const publicProfile=p=>p&&({id:p.id,handle:p.handle,display_name:p.display_name,bio:p.bio,color:p.color,created:p.created,has_avatar:!!p.avatar_key});
 const safeText=(v,max)=>typeof v==='string'&&v.trim().length<=max?v.trim():null;
+const sharingReviewed=d=>d.privacyReviewed===true;
+const sharingError=()=>err('Check the privacy reminder before sharing. Do not include sensitive information or other people’s private details.');
 const validId=s=>typeof s==='string'&&/^[a-f0-9-]{36}$/.test(s);
-const allowed=(alias='p')=>`NOT EXISTS (SELECT 1 FROM member_suspensions ms WHERE ms.profile_id=${alias}.author) AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.actor=? AND b.target=${alias}.author) OR (b.target=? AND b.actor=${alias}.author))`;
+const allowed=(alias='p')=>`NOT EXISTS (SELECT 1 FROM member_suspensions ms WHERE ms.profile_id=${alias}.author) AND NOT EXISTS (SELECT 1 FROM profiles vp WHERE vp.id=${alias}.author AND vp.privacy_paused_at IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.actor=? AND b.target=${alias}.author) OR (b.target=? AND b.actor=${alias}.author))`;
 async function body(req){
  if(!req.headers.get('content-type')?.includes('application/json'))throw Object.assign(new Error('Use JSON.'),{status:415});
  if(Number(req.headers.get('content-length')||0)>2600000)throw Object.assign(new Error('Image or request is too large.'),{status:413});
@@ -25,13 +27,13 @@ async function canSee(db,me,id){
  return first(db,`SELECT p.* FROM posts p WHERE p.id=? AND p.hidden=0 AND ${allowed()}`,id,me,me);
 }
 async function unavailable(db,a,b){
- return !!await first(db,'SELECT 1 AS blocked FROM blocks WHERE (actor=? AND target=?) OR (actor=? AND target=?) UNION ALL SELECT 1 FROM member_suspensions WHERE profile_id=? LIMIT 1',a,b,b,a,b);
+ return !!await first(db,'SELECT 1 AS blocked FROM blocks WHERE (actor=? AND target=?) OR (actor=? AND target=?) UNION ALL SELECT 1 FROM member_suspensions WHERE profile_id=? UNION ALL SELECT 1 FROM profiles WHERE id=? AND privacy_paused_at IS NOT NULL LIMIT 1',a,b,b,a,b,b);
 }
 async function postRows(db,me,where='',args=[],offset=0){
  return rows(db,`SELECT p.id,p.author,p.body,p.alt,p.created,CASE WHEN p.image_key IS NULL THEN 0 ELSE 1 END AS has_image,
    u.id AS user_id,u.handle,u.display_name,u.color,(u.avatar_key IS NOT NULL) AS has_avatar,
-   (SELECT count(*) FROM likes l WHERE l.post=p.id) AS likes,
-   (SELECT count(*) FROM comments c WHERE c.post=p.id AND c.hidden=0 AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.actor=? AND b.target=c.author) OR (b.target=? AND b.actor=c.author))) AS comments,
+   (SELECT count(*) FROM likes l JOIN profiles lp ON lp.id=l.actor WHERE l.post=p.id AND lp.privacy_paused_at IS NULL) AS likes,
+   (SELECT count(*) FROM comments c WHERE c.post=p.id AND c.hidden=0 AND NOT EXISTS(SELECT 1 FROM profiles cp WHERE cp.id=c.author AND cp.privacy_paused_at IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.actor=? AND b.target=c.author) OR (b.target=? AND b.actor=c.author))) AS comments,
    EXISTS(SELECT 1 FROM likes l WHERE l.post=p.id AND l.actor=?) AS liked,
    EXISTS(SELECT 1 FROM bookmarks b WHERE b.post=p.id AND b.actor=?) AS saved
    FROM posts p JOIN profiles u ON u.id=p.author WHERE p.hidden=0 AND ${allowed()} ${where}
@@ -131,6 +133,7 @@ async function pruneExpired(env,full=false){
  for(const story of expired)removed+=(await run(db,'DELETE FROM stories WHERE id=? AND expires<=?',story.id,now())).meta?.changes||0;
  const n=await run(db,"DELETE FROM legal_notices WHERE status IN ('dismissed','actioned') AND GREATEST(reviewed,COALESCE(receipt_sent_at,0),COALESCE(decision_sent_at,0))<? AND (email='' OR (receipt_sent_at IS NOT NULL AND decision_sent_at IS NOT NULL))",now()-180*DAY);
  await run(db,"DELETE FROM reports WHERE status<>'open' AND created<?",now()-180*DAY);
+ await run(db,'DELETE FROM signup_invites WHERE expires_at<=now()');
  if(full)await run(db,'INSERT OR IGNORE INTO retention_state(slot) VALUES(1)');
  const orphan=full?await scanOrphanMedia(env):{queued:0,errors:0};
  const drained=await drainMediaQueue(env),errors=orphan.errors+drained.errors;
@@ -195,11 +198,13 @@ export async function handler(request,env,identity=null){
  const suspension=me?await first(db,'SELECT basis,reason,created FROM member_suspensions WHERE profile_id=?',me.id):null;
  if(identity?.emailConfirmed&&env.OWNER_EMAIL&&identity.email?.toLowerCase()===env.OWNER_EMAIL.toLowerCase())await run(db,'INSERT OR IGNORE INTO site_admin(slot,auth_id) VALUES(1,?)',auth);
  const admin=!!await first(db,'SELECT 1 AS yes FROM site_admin WHERE slot=1 AND auth_id=?',auth);
- if(path==='/api/me'&&method==='GET')return json({signedIn:true,profile:publicProfile(me),admin,registrationOpen:signupOpen(env)||admin,termsRequired:!accepted(me),termsVersion:TERMS_VERSION,suspension});
+ if(path==='/api/me'&&method==='GET')return json({signedIn:true,profile:publicProfile(me),admin,registrationOpen:signupOpen(env)||admin,termsRequired:!accepted(me),termsVersion:TERMS_VERSION,suspension,privacyPaused:!!me?.privacy_paused_at});
  if(method!=='GET'&&!isTrustedWrite(request,env))return err('That action must come from JourStory.',403);
  if(!me&&path==='/api/account'&&method==='DELETE'){const d=await body(request);if(d.confirm!=='DELETE')return err('Type DELETE to confirm.');await run(db,'DELETE FROM site_admin WHERE auth_id=?',auth);return json({ok:true,authDeletionRequired:true});}
- if(!me&&path==='/api/export'&&method==='GET')return json({exported:new Date().toISOString(),accountConfirmed:true,profile:null,note:'No JourStory profile has been created. Contact jourhelp@icloud.com for other account data.'});
- if(suspension&&!['/api/export','/api/account','/api/safety'].includes(path)&&!path.startsWith('/api/appeal/'))return err('Your membership is paused. You can export or delete your data, review the decision or contact jourhelp@icloud.com.',403);
+ if(!me&&path==='/api/export'&&method==='GET')return json({exported:new Date().toISOString(),accountConfirmed:true,account:{email:identity.email,auth_id:identity.id,emailVerified:identity.emailConfirmed},profile:null,note:'No JourStory profile has been created. Contact jourhelp@icloud.com for other account data.'});
+ if(suspension&&!['/api/export','/api/account','/api/safety','/api/privacy-pause'].includes(path)&&!path.startsWith('/api/appeal/')&&!path.startsWith('/media/export/'))return err('Your membership is paused. You can export or delete your data, review the decision or contact jourhelp@icloud.com.',403);
+ if(path==='/api/privacy-pause'&&method==='POST'){if(!me)return err('Create your profile first.',403);const d=await body(request);if(typeof d.active!=='boolean')return err('Choose whether to pause your profile.');await run(db,'UPDATE profiles SET privacy_paused_at=? WHERE id=? AND auth_id=?',d.active?now():null,me.id,auth);return json({ok:true,privacyPaused:d.active});}
+ if(me?.privacy_paused_at&&!['/api/export','/api/account','/api/safety','/api/accept'].includes(path)&&!path.startsWith('/api/appeal/')&&!path.startsWith('/media/export/'))return err('Your profile is privately paused. Resume it or use your data rights.',403);
  if(path==='/api/accept'&&method==='POST'){
   if(!me)return err('Create your profile first.',403);const d=await body(request);
   if(d.version!==TERMS_VERSION)return err('The policy has changed. Reload JourStory to review the current version and confirm again.',409);
@@ -209,7 +214,7 @@ export async function handler(request,env,identity=null){
  }
  if(path==='/api/profile'&&method==='POST'){
   if(!me&&!admin&&!signupOpen(env))return err('New account registration is closed during release preparation.',403);
-  const d=await body(request),handle=typeof d.handle==='string'?d.handle.trim().toLowerCase():'',display=safeText(d.display_name,45),bio=safeText(d.bio||'',220),color=colors.includes(d.color)?d.color:'rose';
+  const d=await body(request);if(!sharingReviewed(d))return sharingError();const handle=typeof d.handle==='string'?d.handle.trim().toLowerCase():'',display=safeText(d.display_name,45),bio=safeText(d.bio||'',220),color=colors.includes(d.color)?d.color:'rose';
   if(!/^[a-z0-9_]{3,24}$/.test(handle))return err('Choose a handle with 3–24 letters, numbers or underscores.');
   if(!display||bio===null)return err('Enter a display name and a bio of at most 220 characters.');
   if(!accepted(me)){if(d.version!==TERMS_VERSION)return err('The policy has changed. Reload JourStory to review the current version and confirm again.',409);if(d.ageConfirmed!==true||d.acceptTerms!==true||d.privacyAcknowledged!==true)return err('Check all three required boxes before continuing.');}
@@ -224,11 +229,12 @@ export async function handler(request,env,identity=null){
  if(!me)return err('Create your profile first.',403);
  const id=me.id;
  if(path==='/api/export'&&method==='GET'){
-  const profile={...publicProfile(me),accepted_version:me.accepted_version,accepted_at:me.accepted_at,age_confirmed:!!me.age_confirmed,avatar:me.avatar_key?'/media/avatar/'+id:null};
+  const profile={...publicProfile(me),accepted_version:me.accepted_version,accepted_at:me.accepted_at,age_confirmed:!!me.age_confirmed,privacy_paused_at:me.privacy_paused_at||null,avatar:me.avatar_key?'/media/export/avatar/'+id:null};
   const posts=await rows(db,'SELECT id,body,alt,created,hidden,(image_key IS NOT NULL) AS has_image FROM posts WHERE author=?',id);
   const stories=await rows(db,'SELECT id,body,alt,created,expires,hidden,(image_key IS NOT NULL) AS has_image FROM stories WHERE author=? AND expires>?',id,now());
-  return json({exported:new Date().toISOString(),profile,posts:posts.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/'+p.id:null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,body,created,hidden FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,kind,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account. Expired and hidden media are not available through these links; contact the privacy contact for a complete copy when applicable.'});
+  return json({exported:new Date().toISOString(),account:{email:identity.email,auth_id:identity.id,emailVerified:identity.emailConfirmed},profile,posts:posts.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/post/'+p.id:null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,body,created,hidden FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,kind,name,email,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account and are restricted to your own media. Expired and hidden media are not available through these links; use the privacy contact if you need other retained information.'});
  }
+ if(path.startsWith('/media/export/')&&method==='GET'){const m=path.match(/^\/media\/export\/(avatar|post|story)\/([a-f0-9-]{36})$/);if(!m||!env.BUCKET)return err('Not found.',404);let key;if(m[1]==='avatar'&&m[2]===id)key=me.avatar_key;else if(m[1]==='post')key=(await first(db,'SELECT image_key FROM posts WHERE id=? AND author=? AND hidden=0',m[2],id))?.image_key;else if(m[1]==='story')key=(await first(db,'SELECT image_key FROM stories WHERE id=? AND author=? AND hidden=0 AND expires>?',m[2],id,now()))?.image_key;if(!key)return err('Not found.',404);const o=await env.BUCKET.get(key);if(!o)return err('Not found.',404);return new Response(o.body,{headers:{...headers,'content-type':o.httpMetadata?.contentType||'image/jpeg','cache-control':'private, no-store','content-disposition':'attachment'}});}
  if(!['/api/account','/api/safety'].includes(path)&&!path.startsWith('/api/appeal/')&&!accepted(me)){
   let ownMedia=false;
   if(method==='GET'&&path.startsWith('/media/')){
@@ -241,7 +247,7 @@ export async function handler(request,env,identity=null){
  }
 
  if(path==='/api/avatar'&&method==='POST'){
-  const d=await body(request);if(d.photo!==null&&typeof d.photo!=='string')return err('Choose a photo or remove it.');
+  const d=await body(request);if(d.photo&&!sharingReviewed(d))return sharingError();if(d.photo!==null&&typeof d.photo!=='string')return err('Choose a photo or remove it.');
   if(d.photo&&!env.BUCKET)return err('Photo storage is not ready.',503);
   let key=null;
   if(d.photo){let img;try{img=imageBytes(d.photo)}catch(error){return err(error.message)}key='avatars/'+uid();await env.BUCKET.put(key,img.bytes,{httpMetadata:{contentType:img.mime}})}
@@ -252,7 +258,7 @@ export async function handler(request,env,identity=null){
   return json({stories:await rows(db,`SELECT s.id,s.author,s.body,s.alt,s.created,s.expires,(s.image_key IS NOT NULL) AS has_image,u.display_name,u.handle,u.color,(u.avatar_key IS NOT NULL) AS has_avatar FROM stories s JOIN profiles u ON u.id=s.author WHERE s.hidden=0 AND s.expires>? AND ${allowed('s')} ORDER BY s.created DESC LIMIT 100`,now(),id,id)});
  }
  if(path==='/api/stories'&&method==='POST'){
-  const d=await body(request),text=safeText(d.text||'',550),alt=safeText(d.alt||'',220);
+  const d=await body(request);if(!sharingReviewed(d))return sharingError();const text=safeText(d.text||'',550),alt=safeText(d.alt||'',220);
   if(text===null||alt===null||(!text&&!d.photo))return err('Write a short story or choose a photo.');
   if(d.photo&&!alt)return err('Describe the photo for accessibility.');
   const count=await first(db,'SELECT count(*) AS n FROM stories WHERE author=? AND created>?',id,now()-3600000);if(count.n>=10)return err('You can share up to ten stories per hour.',429);
@@ -290,18 +296,18 @@ export async function handler(request,env,identity=null){
  if(path==='/api/explore'&&method==='GET'){
   const q=(url.searchParams.get('q')||'').trim().slice(0,80),pattern='%'+q.replace(/[%_]/g,' ')+'%';
   const people=await rows(db,`SELECT id,handle,display_name,bio,color,(avatar_key IS NOT NULL) AS has_avatar,EXISTS(SELECT 1 FROM following f WHERE f.actor=? AND f.target=u.id) AS following FROM profiles u
-  WHERE u.id<>? AND NOT EXISTS(SELECT 1 FROM member_suspensions ms WHERE ms.profile_id=u.id) AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.actor=? AND b.target=u.id) OR (b.target=? AND b.actor=u.id))
+  WHERE u.id<>? AND u.privacy_paused_at IS NULL AND NOT EXISTS(SELECT 1 FROM member_suspensions ms WHERE ms.profile_id=u.id) AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.actor=? AND b.target=u.id) OR (b.target=? AND b.actor=u.id))
   AND (u.handle ILIKE ? OR u.display_name ILIKE ? OR u.bio ILIKE ?) ORDER BY created DESC LIMIT 30`,id,id,id,id,pattern,pattern,pattern);
   return json({people,posts:q?await postRows(db,id,'AND p.body ILIKE ?',[pattern]):[]});
  }
  if(path.startsWith('/api/person/')&&method==='GET'){
   const target=path.split('/').pop();if(!validId(target)||await unavailable(db,id,target))return err('Profile is unavailable.',404);
-  const profile=await first(db,'SELECT id,handle,display_name,bio,color,created,(avatar_key IS NOT NULL) AS has_avatar,(SELECT count(*) FROM following WHERE target=u.id) AS followers,(SELECT count(*) FROM following WHERE actor=u.id) AS following_count,EXISTS(SELECT 1 FROM following f WHERE f.target=u.id AND f.actor=?) AS following FROM profiles u WHERE id=?',id,target);
+  const profile=await first(db,'SELECT id,handle,display_name,bio,color,created,(avatar_key IS NOT NULL) AS has_avatar,(SELECT count(*) FROM following f JOIN profiles fp ON fp.id=f.actor WHERE f.target=u.id AND fp.privacy_paused_at IS NULL) AS followers,(SELECT count(*) FROM following f JOIN profiles fp ON fp.id=f.target WHERE f.actor=u.id AND fp.privacy_paused_at IS NULL) AS following_count,EXISTS(SELECT 1 FROM following f WHERE f.target=u.id AND f.actor=?) AS following FROM profiles u WHERE id=?',id,target);
   if(!profile)return err('Profile not found.',404);
   return json({profile,posts:await postRows(db,id,'AND p.author=?',[target])});
  }
  if(path==='/api/posts'&&method==='POST'){
-  const d=await body(request),text=safeText(d.text||'',1800),alt=safeText(d.alt||'',220);
+  const d=await body(request);if(!sharingReviewed(d))return sharingError();const text=safeText(d.text||'',1800),alt=safeText(d.alt||'',220);
   if(text===null||alt===null||(!text&&!d.photo))return err('Write a story or add a photo. Text is limited to 1,800 characters.');
   if(d.photo&&!alt)return err('Please describe your photo for people who use screen readers.');
   const count=await first(db,'SELECT count(*) AS n FROM posts WHERE author=? AND created>?',id,now()-3600000);
@@ -324,7 +330,7 @@ export async function handler(request,env,identity=null){
   }
   if(act==='comments'&&method==='GET')return json({comments:await rows(db,`SELECT c.id,c.body,c.author,c.created,u.handle,u.display_name,u.color,(u.avatar_key IS NOT NULL) AS has_avatar FROM comments c JOIN profiles u ON c.author=u.id WHERE c.post=? AND c.hidden=0 AND ${allowed('c')} ORDER BY c.created LIMIT 100`,postId,id,id)});
   if(act==='comments'&&method==='POST'){
-   const d=await body(request),text=safeText(d.text,550);if(!text)return err('Write a comment of up to 550 characters.');
+   const d=await body(request);if(!sharingReviewed(d))return sharingError();const text=safeText(d.text,550);if(!text)return err('Write a comment of up to 550 characters.');
    const count=await first(db,'SELECT count(*) AS n FROM comments WHERE author=? AND created>?',id,now()-3600000);if(count.n>=80)return err('Too many comments this hour.',429);
    await run(db,'INSERT INTO comments(id,post,author,body,created) VALUES(?,?,?,?,?)',uid(),postId,id,text,now());await notice(db,post.author,id,'comment',postId);return json({ok:true},201);
   }
@@ -339,8 +345,8 @@ export async function handler(request,env,identity=null){
   else if(d.active){await db.batch([db.prepare('INSERT OR IGNORE INTO blocks(actor,target) VALUES(?,?)').bind(id,target),db.prepare('DELETE FROM following WHERE (actor=? AND target=?) OR (actor=? AND target=?)').bind(id,target,target,id)]);}else await run(db,'DELETE FROM blocks WHERE actor=? AND target=?',id,target);
   return json({ok:true});
  }
- if(path==='/api/blocks'&&method==='GET')return json({people:await rows(db,'SELECT u.id,u.handle,u.display_name,u.color,(u.avatar_key IS NOT NULL) AS has_avatar FROM blocks b JOIN profiles u ON u.id=b.target WHERE b.actor=?',id)});
- if(path==='/api/activity'&&method==='GET')return json({notices:await rows(db,`SELECT n.id,n.kind,n.post,n.created,n.seen,u.id AS actor,u.display_name,u.handle,u.color,(u.avatar_key IS NOT NULL) AS has_avatar FROM notices n JOIN profiles u ON u.id=n.actor WHERE n.target=? AND NOT EXISTS(SELECT 1 FROM member_suspensions ms WHERE ms.profile_id=n.actor) AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.actor=? AND b.target=n.actor) OR (b.target=? AND b.actor=n.actor)) ORDER BY n.created DESC LIMIT 80`,id,id,id)});
+ if(path==='/api/blocks'&&method==='GET')return json({people:await rows(db,`SELECT u.id,CASE WHEN u.privacy_paused_at IS NULL THEN u.handle ELSE '' END AS handle,CASE WHEN u.privacy_paused_at IS NULL THEN u.display_name ELSE 'Paused member' END AS display_name,u.color,(u.avatar_key IS NOT NULL AND u.privacy_paused_at IS NULL) AS has_avatar FROM blocks b JOIN profiles u ON u.id=b.target WHERE b.actor=?`,id)});
+ if(path==='/api/activity'&&method==='GET')return json({notices:await rows(db,`SELECT n.id,n.kind,n.post,n.created,n.seen,u.id AS actor,u.display_name,u.handle,u.color,(u.avatar_key IS NOT NULL) AS has_avatar FROM notices n JOIN profiles u ON u.id=n.actor WHERE n.target=? AND u.privacy_paused_at IS NULL AND NOT EXISTS(SELECT 1 FROM member_suspensions ms WHERE ms.profile_id=n.actor) AND NOT EXISTS(SELECT 1 FROM blocks b WHERE (b.actor=? AND b.target=n.actor) OR (b.target=? AND b.actor=n.actor)) ORDER BY n.created DESC LIMIT 80`,id,id,id)});
  if(path==='/api/activity/read'&&method==='POST'){await run(db,'UPDATE notices SET seen=1 WHERE target=?',id);return json({ok:true})}
  if(path==='/api/report'&&method==='POST'){
   const d=await body(request),reason=safeText(d.reason,300);
@@ -351,6 +357,26 @@ export async function handler(request,env,identity=null){
   const prior=await first(db,'SELECT id FROM reports WHERE reporter=? AND target_type=? AND target_id=? AND status=\'open\'',id,d.type,d.target);
   if(!prior)await run(db,'INSERT INTO reports(id,reporter,target_type,target_id,reason,created) VALUES(?,?,?,?,?,?)',uid(),id,d.type,d.target,reason,now());
   return json({ok:true});
+ }
+ if(path==='/api/moderation/invites'&&method==='GET'&&admin){
+  const settings=await first(db,'SELECT mode,max_accounts,controller_reviewed_at,controller_review_version FROM signup_control WHERE slot=1');
+  const invites=await rows(db,'SELECT email,created_at,expires_at FROM signup_invites WHERE expires_at>now() ORDER BY expires_at');
+  return json({mode:settings?.mode||'closed',cap:settings?.max_accounts||25,available:!!env.JOURSTORY_PILOT_AVAILABLE,reviewedAt:settings?.controller_reviewed_at||null,reviewVersion:settings?.controller_review_version||null,invites});
+ }
+ if(path==='/api/moderation/invites'&&method==='POST'&&admin){
+  const d=await body(request),email=typeof d.email==='string'?d.email.toLowerCase().trim():'';
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254||!['add','revoke'].includes(d.action))return err('Enter a valid email address and invite action.');
+  if(d.action==='revoke'){await run(db,'DELETE FROM signup_invites WHERE email=?',email);return json({ok:true});}
+  if(d.adultKnown!==true||d.permission!==true)return err('Confirm you know this person is an adult and have permission to invite them.');
+  const days=Number(d.days);if(![1,3,7,14,30].includes(days))return err('Choose an invitation expiry.');
+  const count=await first(db,'SELECT count(*) AS n FROM signup_invites WHERE expires_at>now() AND email<>?',email);if(count.n>=24)return err('The first pilot allows up to 24 active invitations.',429);
+  await run(db,'INSERT INTO signup_invites(email,expires_at) VALUES(?,now()+?*interval \'1 day\') ON CONFLICT(email) DO UPDATE SET expires_at=excluded.expires_at,created_at=now()',email,days);
+  return json({ok:true});
+ }
+ if(path==='/api/moderation/pilot-mode'&&method==='POST'&&admin){
+  const d=await body(request);if(!['closed','invite'].includes(d.mode))return err('Only closed and invitation-only modes are available.');
+  if(d.mode==='invite'&&(!env.JOURSTORY_PILOT_AVAILABLE||d.reviewed!==true||d.monitoring!==true||d.adultOnly!==true))return err('Confirm the privacy assessment, monitoring availability, and selected adult-only invitation rules first.');
+  if(d.mode==='invite')await run(db,'UPDATE signup_control SET mode=?,max_accounts=25,controller_reviewed_at=?,controller_review_version=? WHERE slot=1',d.mode,now(),TERMS_VERSION);else await run(db,"UPDATE signup_control SET mode='closed' WHERE slot=1");return json({ok:true,mode:d.mode});
  }
  if(path==='/api/moderation'&&method==='GET'&&admin)return json({reports:await rows(db,`SELECT r.id,r.target_type,r.target_id,r.reason,r.status,r.created,CASE r.target_type WHEN 'post' THEN (SELECT body FROM posts WHERE id=r.target_id) WHEN 'comment' THEN (SELECT body FROM comments WHERE id=r.target_id) WHEN 'story' THEN (SELECT body FROM stories WHERE id=r.target_id) ELSE (SELECT display_name||' @'||handle||' '||bio FROM profiles WHERE id=r.target_id) END AS content FROM reports r ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END,created DESC LIMIT 100`)});
  if(path==='/api/safety'&&method==='GET')return json({actions:await rows(db,'SELECT id,target_type,target_id,reason,basis,action,created,appeal,appeal_status FROM moderation_actions WHERE recipient=? ORDER BY created DESC',id)});

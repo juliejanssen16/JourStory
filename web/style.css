@@ -77,3 +77,5 @@
 @media(max-width:480px){.settings-item:has(.settings-cookie-actions){align-items:stretch;flex-direction:column}.settings-cookie-actions{display:grid;grid-template-columns:1fr 1fr}.cookie-quick{font-size:.73rem;padding:8px 10px}.mobile-header .icon-btn{width:37px}.mobile-header .brand{gap:7px}}
 
 .auth-google,.auth-submit{width:100%;margin-top:12px}.auth-divider{text-align:center;color:var(--muted);font-size:.83rem;margin:14px 0}.avatar-photo:not([src]){visibility:hidden}
+
+.sharing-check{display:flex;align-items:flex-start;gap:.55rem;margin:.75rem 0;color:var(--muted);font-size:.78rem;line-height:1.45;text-align:left}.sharing-check input{flex:0 0 auto;margin-top:.18rem}.comment-form .sharing-check{grid-column:1/-1}

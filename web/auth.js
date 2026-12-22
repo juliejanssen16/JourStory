@@ -13,7 +13,7 @@ async function api(path,method='GET',data){
 const currentUrl=()=>location.origin+location.pathname;
 function providerError(error){if(error)throw Error(error.message||'Sign-in failed.');}
 async function ready(){await auth.auth.getSession();try{config=await api('/config')}catch{};return config}
-async function media(path,signal){if(!/^\/media\/(?:avatar\/|story\/)?[a-f0-9-]{36}$/.test(path))throw Error('Invalid image.');const response=await fetch(apiRoot+path,{headers:await authHeaders(),cache:'no-store',signal});if(!response.ok)throw Error('Image no longer available.');return await response.blob()}
+async function media(path,signal){if(!/^\/media\/(?:avatar\/|story\/|export\/(?:avatar|post|story)\/)?[a-f0-9-]{36}$/.test(path))throw Error('Invalid image.');const response=await fetch(apiRoot+path,{headers:await authHeaders(),cache:'no-store',signal});if(!response.ok)throw Error('Image no longer available.');return await response.blob()}
 const activeImages=new Map();
 function refreshPrivateMedia(){
  for(const [img,job] of activeImages){if(!img.isConnected||img.dataset.privateMedia!==job.path){job.abort.abort();if(job.url)URL.revokeObjectURL(job.url);activeImages.delete(img)}}

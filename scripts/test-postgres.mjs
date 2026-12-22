@@ -4,13 +4,14 @@ import {makeEnv} from './postgres-test-env.mjs';
 const env=await makeEnv();
 async function request(path,auth=null,method='GET',data,moreHeaders={}){
  const headers={...(method!=='GET'?{'content-type':'application/json','x-jourstory':'1','origin':'https://jourstory.test'}:{}),...moreHeaders};
+ if(method==='POST'&&(/^\/api\/(profile|posts|stories|avatar)$/.test(path)||/^\/api\/post\/[^/]+\/comments$/.test(path)))data={privacyReviewed:true,...data};
  const identity=auth?{id:auth,email:auth==='u1'?'owner@example.test':auth+'@example.test',emailConfirmed:true}:null;
  const res=await handler(new Request('https://jourstory.test'+path,{method,headers,body:method==='GET'?undefined:JSON.stringify(data||{})}),env,identity);
  const type=res.headers.get('content-type')||'';return {status:res.status,data:type.includes('application/json')?await res.json():await res.arrayBuffer(),type}
 }
 const ok=async(...args)=>{const r=await request(...args);assert.ok(r.status<300,JSON.stringify(r));return r.data};
 assert.equal((await ok('/api/me')).signedIn,false);
-const terms={ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,version:'2026-12-22-email-2'};
+const terms={ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,version:'2026-12-22-privacy-3'};
 assert.equal((await request('/api/profile','u1','POST',{handle:'alice',display_name:'Alice',version:terms.version})).status,400);
 assert.equal((await request('/api/profile','u1','POST',{handle:'alice',display_name:'Alice',...terms,version:'old'})).status,409);
 assert.equal((await ok('/api/legal')).age,18);
@@ -45,6 +46,42 @@ await ok('/api/moderation/'+reports[0].id,'u1','POST',{action:'hide',reason:'Tes
 assert.equal((await request('/media/'+photo.id,'u1')).status,404);
 await ok('/api/block/'+b.profile.id,'u1','POST',{active:true});assert.equal((await ok('/api/feed','u2')).posts.length,0);assert.equal((await request('/api/person/'+b.profile.id,'u1')).status,404);
 await ok('/api/block/'+b.profile.id,'u1','POST',{active:false});assert.equal((await ok('/api/feed','u2')).posts.length,1);
+// A member can make a voluntary privacy break without losing their rights or allowing them to override moderation.
+assert.equal((await request('/api/posts','u2','POST',{text:'Unreviewed',privacyReviewed:false})).status,400);
+assert.equal((await request('/api/post/'+p.id+'/comments','u2','POST',{text:'Unreviewed',privacyReviewed:false})).status,400);
+const pausePost=await ok('/api/posts','u2','POST',{text:'Synthetic pause photo',photo:png,alt:'Tiny synthetic photo'});
+const beforePause=await ok('/api/export','u2');assert.equal(beforePause.account.email,'u2@example.test');
+const privateExport=beforePause.posts.find(x=>x.id===pausePost.id).media;assert.equal((await request(privateExport,'u1')).status,404);assert.equal((await request(privateExport,'u2')).type,'image/png');
+await ok('/api/privacy-pause','u2','POST',{active:true});
+assert.equal((await ok('/api/me','u2')).privacyPaused,true);
+assert.equal((await request('/api/feed','u2')).status,403);
+assert.equal((await request('/api/person/'+b.profile.id,'u1')).status,404);
+assert.equal((await request('/api/post/'+pausePost.id,'u1')).status,404);
+assert.equal((await request('/media/'+pausePost.id,'u1')).status,404);
+assert.ok(!(await ok('/api/explore?q=bob','u1')).people.some(x=>x.id===b.profile.id));
+assert.ok(!(await ok('/api/post/'+p.id+'/comments','u1')).comments.some(c=>c.author===b.profile.id));
+assert.equal((await request(privateExport,'u2')).type,'image/png');
+assert.equal((await request(privateExport,'u1')).status,404);
+assert.equal((await ok('/api/export','u2')).profile.handle,'bob');
+await ok('/api/privacy-pause','u2','POST',{active:false});
+assert.equal((await ok('/api/me','u2')).privacyPaused,false);
+assert.equal((await request('/api/person/'+b.profile.id,'u1')).status,200);
+assert.equal((await request('/api/post/'+pausePost.id,'u1')).status,200);
+await ok('/api/post/'+pausePost.id,'u2','DELETE');
+// Operator-only safe pilot controls; no arbitrary public-mode selector or outgoing invites.
+assert.equal((await request('/api/moderation/invites','u2')).status,404);
+assert.equal((await request('/api/moderation/invites','u1','POST',{action:'add',email:'qa-invite@example.test',days:7,adultKnown:false,permission:true})).status,400);
+await ok('/api/moderation/invites','u1','POST',{action:'add',email:'qa-invite@example.test',days:7,adultKnown:true,permission:true});
+assert.equal((await ok('/api/moderation/invites','u1')).invites.length,1);
+assert.equal((await request('/api/moderation/pilot-mode','u1','POST',{mode:'public',reviewed:true,monitoring:true,adultOnly:true})).status,400);
+assert.equal((await request('/api/moderation/pilot-mode','u1','POST',{mode:'invite',reviewed:false,monitoring:true,adultOnly:true})).status,400);
+await ok('/api/moderation/pilot-mode','u1','POST',{mode:'invite',reviewed:true,monitoring:true,adultOnly:true});
+assert.equal((await ok('/api/moderation/invites','u1')).cap,25);
+assert.equal((await ok('/api/moderation/invites','u1')).mode,'invite');
+await ok('/api/moderation/pilot-mode','u1','POST',{mode:'closed'});
+await ok('/api/moderation/invites','u1','POST',{action:'revoke',email:'qa-invite@example.test'});
+assert.equal((await ok('/api/moderation/invites','u1')).mode,'closed');
+assert.equal((await ok('/api/moderation/invites','u1')).invites.length,0);
 // Existing account policy gate; rights remain available.
 await env.pg.query("UPDATE profiles SET age_confirmed=0,accepted_version=NULL WHERE auth_id=$1",['u2']);
 assert.equal((await ok('/api/me','u2')).termsRequired,true);

@@ -1,7 +1,7 @@
 function authDialog(mode='signin'){
  const config=JSAuth.config(),signup=mode==='signup',reset=mode==='reset';
  const title=reset?'Reset your password':signup?'Create your account':'Sign in to JourStory';
- dialog(title,'<p>JourStory uses its own account service. No ChatGPT account is needed.</p>'+
+ dialog(title,'<p>JourStory uses its own account service. No ChatGPT account is needed. The 18+ beta accepts only personally invited email addresses.</p>'+
  (config.googleReady&&!reset?'<button type="button" class="secondary auth-google" data-auth-action="google">Continue with Google</button><div class="auth-divider">or use email</div>':'')+
  '<form id="jourstory-auth-form" data-mode="'+mode+'"><div class="field"><label for="auth-email">Email address</label><input id="auth-email" name="email" type="email" required maxlength="254" autocomplete="email"></div>'+
  (reset?'':'<div class="field"><label for="auth-password">Password</label><input id="auth-password" name="password" type="password" required '+(signup?'minlength="15" autocomplete="new-password"':'autocomplete="current-password"')+' maxlength="128">'+(signup?'<small>Use at least 15 characters, preferably a unique passphrase.</small>':'')+'</div>')+

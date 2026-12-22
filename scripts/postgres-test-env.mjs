@@ -3,14 +3,16 @@ import {readFileSync} from 'node:fs';
 import {pgAdapter} from '../supabase/functions/jourstory/db-adapter.js';
 export async function makeEnv(){
  const pg=new PGlite();
- await pg.exec("CREATE ROLE anon; CREATE ROLE authenticated;");
+ await pg.exec("CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE supabase_auth_admin; CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid);");
  await pg.exec(readFileSync(new URL('../supabase/migrations/20261222185400_jourstory.sql',import.meta.url),'utf8'));
  await pg.exec(readFileSync(new URL('../supabase/migrations/20261222194900_safety.sql',import.meta.url),'utf8'));
  await pg.exec(readFileSync(new URL('../supabase/migrations/20261222200600_contact_requests.sql',import.meta.url),'utf8'));
+ await pg.exec(readFileSync(new URL('../supabase/migrations/20261222195100_signup_gate.sql',import.meta.url),'utf8'));
+ await pg.exec(readFileSync(new URL('../supabase/migrations/20261222202800_privacy_pause.sql',import.meta.url),'utf8'));
  await pg.exec("SET search_path TO jourstory,public");
  const tx={async unsafe(sql,args){const r=await pg.query(sql,args);const rows=r.rows.map(row=>Object.fromEntries(Object.entries(row).map(([k,v])=>[k,typeof v==='bigint'?Number(v):v])));rows.count=r.affectedRows||0;return rows}};
  const objects=new Map();
- return {pg,DB:pgAdapter(tx),OWNER_EMAIL:'owner@example.test',ALLOWED_ORIGINS:['https://jourstory.test'],JOURSTORY_OPEN_REGISTRATION:'1',JOURSTORY_VISITOR_NOTICES:'1',LEGAL:{version:'2026-12-22-supabase-1'},objects,BUCKET:{
+ return {pg,DB:pgAdapter(tx),OWNER_EMAIL:'owner@example.test',ALLOWED_ORIGINS:['https://jourstory.test'],JOURSTORY_OPEN_REGISTRATION:'1',JOURSTORY_PILOT_AVAILABLE:true,JOURSTORY_VISITOR_NOTICES:'1',LEGAL:{version:'2026-12-22-supabase-1'},objects,BUCKET:{
   async put(key,bytes,opts){objects.set(key,{bytes:new Uint8Array(bytes),httpMetadata:opts?.httpMetadata,uploaded:new Date()})},
   async get(key){const o=objects.get(key);return o?{body:o.bytes,httpMetadata:o.httpMetadata}:null},
   async delete(keys){for(const k of Array.isArray(keys)?keys:[keys])objects.delete(k)},

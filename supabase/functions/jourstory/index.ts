@@ -52,10 +52,18 @@ Deno.serve(async(request:Request)=>{
  try{
   const identity=cron?null:await identityFor(request);
   if(origin&&!origins.includes(origin))return out(origin,403,{error:"Origin not allowed."});
-  if(path==="/api/config"&&request.method==="GET")return out(origin,200,{registrationOpen:cfg("JOURSTORY_OPEN_REGISTRATION")==="1",emailRegistration:cfg("JOURSTORY_EMAIL_REGISTRATION")==="1",googleReady:cfg("JOURSTORY_GOOGLE_READY")==="1"});
+  if(path==="/api/config"&&request.method==="GET"){
+   const settings=await sql`SELECT mode FROM jourstory.signup_control WHERE slot=1`;
+   return out(origin,200,{registrationOpen:cfg("JOURSTORY_OPEN_REGISTRATION")==="1"&&settings[0]?.mode==="invite",emailRegistration:cfg("JOURSTORY_EMAIL_REGISTRATION")==="1",googleReady:false,inviteOnly:true});
+  }
   const result=await sql.begin(async(tx)=>{
    await tx.unsafe("SET LOCAL search_path TO jourstory, public");
-   const db=pgAdapter(tx),env={DB:db,BUCKET:storageAdapter(service,db),LEGAL:legal,OWNER_EMAIL:cfg("JOURSTORY_OWNER_EMAIL"),ALLOWED_ORIGINS:origins,JOURSTORY_OPEN_REGISTRATION:cfg("JOURSTORY_OPEN_REGISTRATION"),JOURSTORY_VISITOR_NOTICES:cfg("JOURSTORY_VISITOR_NOTICES"),CRON_AUTHORIZED:cron};
+   const db=pgAdapter(tx);
+   const gate=await tx`SELECT mode FROM jourstory.signup_control WHERE slot=1`;
+   const pilotAvailable=cfg("JOURSTORY_OPEN_REGISTRATION")==="1";
+   const isInviteMode=pilotAvailable&&gate[0]?.mode==="invite";
+   const hasInvite=!identity||!!(await tx`SELECT 1 FROM jourstory.signup_invites WHERE email=lower(${identity.email}) AND expires_at>now() LIMIT 1`)[0];
+   const env={DB:db,BUCKET:storageAdapter(service,db),LEGAL:legal,OWNER_EMAIL:cfg("JOURSTORY_OWNER_EMAIL"),ALLOWED_ORIGINS:origins,JOURSTORY_OPEN_REGISTRATION:isInviteMode&&hasInvite?"1":"0",JOURSTORY_PILOT_AVAILABLE:pilotAvailable,JOURSTORY_VISITOR_NOTICES:cfg("JOURSTORY_VISITOR_NOTICES"),CRON_AUTHORIZED:cron};
    return await handler(req,env,identity);
   });
   // Only after the database transaction has committed, erase the corresponding authentication account.
