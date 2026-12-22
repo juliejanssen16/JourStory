@@ -88,3 +88,10 @@ Sources: [DSA text, Arts 9–28 and SME recital/definitions](https://eur-lex.eur
 
 
 **Project decision, 22 December 2026:** Julie confirmed an 18+ beta and designated jourhelp@icloud.com as the privacy/illegal-content contact. Verify monitoring, response procedures, legal operator particulars, two effective contact routes and provider facts before public launch. The beta is still private.
+
+
+### Hosting verification (22 December 2026)
+- [x] Identified the current private beta host as ChatGPT Sites (Cloudflare-backed Worker, D1 and R2; built-in ChatGPT identity gateway). No real-member testing or public launch has been authorized yet.
+- [x] Located the [ChatGPT Sites Terms, section 3](https://openai.com/policies/chatgpt-sites-terms/) and the [Sites-specific DPA](https://openai.com/policies/chatgpt-sites-data-processing-addendum/). The terms describe the site operator as controller and OpenAI as processor for hosted visitor data. The DPA is incorporated into the Sites terms for published Sites collecting personal data, and section 4.1 describes SCC or adequacy safeguards for transfers of EEA data. It does not cover the separate activity of editing a site in ChatGPT.
+- [ ] Operator to review the applicable agreement and [subprocessor list](https://platform.openai.com/subprocessors/), document the applicable provider and transfer assessment, and establish actual region, backup/log retention, deletion behavior and account/auth processing details. [Residency guidance](https://help.openai.com/en/articles/9903489-data-residency-and-inference-residency-for-chatgpt) does not establish an EU-only location for this particular account and deployment. No claim of EU-only hosting or legal compliance is warranted yet.
+- [ ] Confirm an unattended expiry/orphan cleanup mechanism in the deployed hosting environment. The application has server-enforced story expiry and cleanup code, but an independent scheduled invocation is not yet demonstrated; do not describe the job as running.
