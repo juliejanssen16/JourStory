@@ -1,0 +1,173 @@
+/* Responsive layout guardrails: loaded after style.css. Keep all existing controls,
+   intentional horizontal story scrolling, visual treatment, and audience boundaries. */
+.shell,.shell>* {min-inline-size:0}
+.left,.right {height:100vh;height:100dvh;min-inline-size:0}
+.left>* {flex-shrink:0;min-inline-size:0;max-inline-size:100%}
+.left .brand>div,.left-profile>span {min-inline-size:0}
+.left .brand img {flex:none}
+.left-profile>span>strong,.left-profile>span>small {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.left .nav-item {min-inline-size:0;overflow-wrap:anywhere;line-height:1.35}
+.left .nav-item>.badge {flex-shrink:0}
+main,.panel,.field,form,fieldset,.post-content,.comment-content,.dm-thread,.dm-chat form,.gif-control,.gif-picker {min-inline-size:0}
+main :is(h1,h2,h3,p,strong,small,.handle,.fineprint,.notice-box),dialog :is(h1,h2,h3,p,strong,small,label,legend,.fineprint,.notice-box) {overflow-wrap:anywhere}
+main :is(button,input,textarea,select,fieldset),dialog :is(button,input,textarea,select,fieldset) {max-inline-size:100%}
+main :is(.primary,.secondary,.danger-button,.text-button),dialog :is(.primary,.secondary,.danger-button,.text-button) {white-space:normal;overflow-wrap:anywhere;text-align:center}
+main :is(input:not([type=checkbox]):not([type=radio]),select,textarea),dialog :is(input:not([type=checkbox]):not([type=radio]),select,textarea) {min-inline-size:0}
+input[type=file] {overflow:hidden;white-space:normal}
+input[type=file]::file-selector-button {max-inline-size:100%;margin-inline-end:7px}
+main :is(.handle,.comment-author,.relationship-partner) {text-align:start}
+
+/* Wrap controls instead of compressing titles or overflowing a card. */
+.page-head {flex-wrap:wrap;justify-content:flex-start}
+.page-head>div {flex:1 1 11rem;min-inline-size:0}
+.page-head>h2:first-child {flex:1 1 8rem;min-inline-size:0}
+.page-head>.primary,.page-head>.secondary,.page-head>.text-button {flex:0 1 auto}
+.page-head>.beta {margin-inline-start:auto;max-inline-size:100%}
+.story-heading,.story-view-controls,.feed-heading,.dialog-top {flex-wrap:wrap}
+.story-heading>div,.dialog-top>h2 {flex:1 1 9rem;min-inline-size:0}
+.dialog-top>.icon-btn {flex:0 0 42px}
+.story-list {max-inline-size:100%;overscroll-behavior-inline:contain}
+.story-author>div {min-inline-size:0;overflow-wrap:anywhere}
+.settings-item {flex-wrap:wrap}
+.settings-item>div:first-child {flex:1 1 12rem;min-inline-size:0}
+.settings-item>.actions,.profile-line .actions {display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-inline-size:0;max-inline-size:100%}
+.settings-item>.actions {justify-content:flex-end;margin-inline-start:auto}
+.settings-item>.secondary,.settings-item>.danger-button,.settings-item>.primary {flex:0 1 auto}
+.profile-line .actions {justify-content:flex-end}
+.profile-line .actions>.icon-btn {flex:0 0 42px}
+.profile-avatar-trigger {flex-shrink:0;max-inline-size:100%}
+.profile-stats {flex-wrap:wrap;gap:8px 20px}
+.people {grid-template-columns:repeat(2,minmax(0,1fr))}
+.person-card button.person-link,.notification>span,.person-card button.person-link>span {min-inline-size:0}
+.person-card button.person-link {max-inline-size:100%}
+.notification {min-inline-size:0;overflow-wrap:anywhere}
+.tabs>button {min-inline-size:0;flex:1 1 5.5rem;overflow-wrap:anywhere;line-height:1.35}
+.post-user .person-info>strong,.post-user .person-info>small {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.post-head>.icon-btn {flex:0 0 42px}
+.post-actions {flex-wrap:wrap}
+.audience-badge {white-space:normal;overflow-wrap:anywhere;max-inline-size:100%}
+.search-form>button {max-inline-size:100%}
+.dialog-actions>* {min-inline-size:0}
+.comment>.icon-btn {flex:0 0 42px}
+.comment-content .comment-author {max-inline-size:100%;white-space:normal;overflow-wrap:anywhere}
+.sharing-check,.legal-checks label,.legal-check {min-inline-size:0;overflow-wrap:anywhere}
+
+/* A narrow chat remains a full-width conversation, not a row of squeezed buttons. */
+.dm-chat-head>div:not(.dm-tools) {flex:1 1 9rem;min-inline-size:0;overflow-wrap:anywhere}
+.dm-tools {max-inline-size:100%;min-inline-size:0;justify-content:flex-end}
+.dm-tools>button {flex:0 1 auto}
+.dm-thread {max-block-size:55vh;max-block-size:min(55dvh,650px);min-block-size:min(180px,30dvh);overflow-y:auto;overflow-x:hidden}
+.dm-message,.dm-bubble,.dm-react-counts,.dm-react-picker,.dm-reaction-wrap,.dm-msg-actions {min-inline-size:0;max-inline-size:100%}
+.dm-message {max-inline-size:84%}
+.dm-bubble small {white-space:normal;overflow-wrap:anywhere}
+.dm-msg-actions {flex-wrap:wrap}
+.dm-peer {min-inline-size:0}
+.dm-peer>span:nth-child(2) {flex:1 1 auto;min-inline-size:0;overflow-wrap:anywhere}
+.dm-peer>.fineprint,.dm-peer>.dm-unread {flex:0 0 auto;max-inline-size:40%;white-space:normal;overflow-wrap:anywhere;text-align:center}
+.dm-typing {overflow-wrap:anywhere}
+.gif-media,.gif-option,.gif-selected,.gif-grid,.emoji-control,.emoji-picker,.emoji-grid,.emoji-option {min-inline-size:0;max-inline-size:100%}
+.gif-media:not(.gif-cover) {max-inline-size:min(100%,260px)}
+.post>.gif-media {max-inline-size:min(calc(100% - 36px),260px)}
+.gif-option>span {overflow-wrap:anywhere}
+.cookie-kicker {flex-wrap:wrap}
+
+/* Keep the middle column usable at the edges of desktop/tablet layout ranges,
+   retaining the community sidebar at every previously supported width. */
+@media (min-width:951px) and (max-width:1279px) {
+  .shell {grid-template-columns:clamp(174px,19vw,235px) minmax(0,1fr) clamp(211px,23vw,285px);gap:clamp(14px,1.8vw,23px)}
+  .left .brand {font-size:clamp(22px,2.4vw,26px);gap:8px}
+  .left .brand img {width:39px;height:39px}
+  .left .brand small {font-size:8px}
+  .left .nav-item {gap:8px;padding-inline:9px}
+  .left .coffee-header {padding-inline:3px}
+}
+@media (min-width:651px) and (max-width:950px) {
+  .shell {grid-template-columns:clamp(174px,24vw,200px) minmax(0,1fr);gap:clamp(14px,2.4vw,23px)}
+  .left .brand {font-size:clamp(22px,3vw,26px);gap:8px}
+  .left .brand img {width:39px;height:39px}
+  .left .nav-item {gap:8px;padding-inline:9px}
+  .left .coffee-header {padding-inline:3px}
+}
+
+@media (max-width:650px) {
+  html {scroll-padding-top:min(158px,28dvh);scroll-padding-bottom:calc(78px + env(safe-area-inset-bottom,0px))}
+  body {padding-bottom:calc(76px + env(safe-area-inset-bottom,0px))}
+  .shell {padding-inline:max(12px,env(safe-area-inset-left,0px)) max(12px,env(safe-area-inset-right,0px))}
+  .mobile-header {gap:6px;max-inline-size:100%;flex-wrap:wrap;padding:8px max(12px,env(safe-area-inset-right,0px)) 8px max(12px,env(safe-area-inset-left,0px))}
+  .mobile-header>.brand {flex:1 1 135px;min-inline-size:0;max-inline-size:100%}
+  .mobile-header>.brand img {flex:none}
+  .mobile-header-actions {flex:0 1 auto;flex-wrap:wrap;justify-content:flex-end;min-inline-size:0;max-inline-size:100%}
+  .mobile-coffee-header {flex:0 0 100%;min-inline-size:0;max-inline-size:100%;flex-wrap:wrap;justify-content:flex-start;gap:4px 8px}
+  .mobile-support {flex:1 1 140px;min-inline-size:0;max-inline-size:100%}
+  .mobile-coffee-header .install-button {flex:0 1 auto;max-inline-size:100%;min-block-size:44px}
+  .mobile-coffee-header .coffee-link {flex:1 1 116px;min-inline-size:0;white-space:normal;overflow-wrap:anywhere;font-size:.76rem}
+  .mobile-coffee-header small {flex:1 1 86px;min-inline-size:0;overflow-wrap:anywhere;line-height:1.3}
+  .mobile-footer {padding-inline:max(12px,env(safe-area-inset-left,0px)) max(12px,env(safe-area-inset-right,0px));overflow-wrap:anywhere}
+  .mobile-footer .coffee-note {max-inline-size:min(100%,45ch)}
+  #mobile-nav {display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:2px;align-items:stretch;justify-items:stretch;padding:7px max(4px,env(safe-area-inset-right,0px)) max(7px,env(safe-area-inset-bottom,0px)) max(4px,env(safe-area-inset-left,0px))}
+  #mobile-nav button,#mobile-nav button.create {min-inline-size:0;max-inline-size:100%;min-block-size:48px;display:grid;place-content:center;justify-items:center;line-height:1.2;font-size:clamp(.6rem,2.1vw,.68rem);padding:4px 1px;overflow-wrap:anywhere;text-align:center}
+  #mobile-nav svg {width:20px;height:20px}
+  .activity-mobile-badge {max-inline-size:calc(100% - 2px);right:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .toast {bottom:calc(82px + env(safe-area-inset-bottom,0px))}
+  .people {grid-template-columns:minmax(0,1fr)}
+  .profile-line {align-items:flex-start}
+  .profile-line .actions {padding-top:8px}
+  .dm-message {max-inline-size:94%}
+  .dm-tools {flex:1 1 100%;margin-inline-start:0;justify-content:stretch}
+  .dm-tools>button {flex:1 1 78px}
+  .dialog-body {padding:clamp(14px,3.8vw,18px)}
+  /* Avoid Safari's focus zoom on touch-sized layouts. Native pickers remain native. */
+  main :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),textarea,select),dialog :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),textarea,select) {font-size:16px}
+  .comment-content .gif-media,.dm-bubble .gif-media {width:min(100%,230px)}
+}
+@media (max-width:480px) {
+  .page-head>div {flex-basis:100%}
+  .page-head>.beta {margin-inline-start:0}
+  .settings-item>div:first-child {flex-basis:100%}
+  .settings-item>.actions {margin-inline-start:0;justify-content:flex-start}
+  .profile-line {flex-wrap:wrap;gap:6px}
+  .profile-line .actions {flex:1 1 100%;justify-content:flex-start;padding-top:0}
+  .profile-line .actions>:is(.primary,.secondary) {flex:0 1 auto;min-block-size:44px}
+  .profile-line .actions>.icon-btn {min-block-size:44px}
+  .profile-info {padding-bottom:16px}
+  .panel:not(.post):not(.profile-card):not(.story-rail):not(.composer) {padding:clamp(12px,3.75vw,18px)}
+  .reply-slot:not(:empty) {margin-inline-start:0}
+  .comment-children {margin-inline-start:5px;padding-inline-start:5px}
+  .comment {gap:6px}
+  .comment>.icon-btn {flex-basis:38px;inline-size:38px;block-size:44px}
+  .comment .avatar {width:25px;height:25px}
+  .dm-peer {gap:7px;padding-inline:3px}
+  .dm-peer>.dm-unread {padding-inline:6px}
+  .dm-peer>.fineprint {max-inline-size:29%}
+  .search-form>button {padding-inline:10px}
+  .legal-footer .text-button {min-block-size:44px}
+}
+@media (max-width:340px) {
+  .mobile-header .brand {font-size:21px;gap:6px}
+  .mobile-header .brand img {width:31px;height:31px}
+  .mobile-header .cookie-quick {padding-inline:7px}
+  .mobile-header .icon-btn {width:35px}
+  .post-head {gap:6px;padding-inline:10px}
+  .post-head>.icon-btn {flex-basis:36px;width:36px;height:44px}
+  .post-user {gap:5px}
+  .post-user .avatar {width:36px;height:36px}
+  .compose-top {gap:7px}
+  .compose-top>.avatar {width:30px;height:30px}
+  .story-heading>.secondary {padding-inline:10px}
+  .settings-cookie-actions {grid-template-columns:minmax(0,1fr)}
+  .gif-grid {grid-template-columns:minmax(0,1fr)}
+}
+/* Very small embedded windows may be narrower than six minimum touch targets.
+   Scroll the nav itself instead of clipping the page or losing an action. */
+@media (max-width:287px) {
+  #mobile-nav {grid-template-columns:repeat(6,minmax(44px,1fr));overflow-x:auto;scrollbar-width:thin}
+  .mobile-header>.brand {flex-basis:100%}
+  .mobile-header-actions {margin-inline-start:auto}
+}
+@media (max-height:430px) and (max-width:650px) {
+  .mobile-header {position:static}
+  html {scroll-padding-top:12px}
+  .dm-thread {min-block-size:100px}
+}
+/* Dialog bounds use the dynamic viewport where available, including landscape. */
+dialog,#cookie-dialog {max-inline-size:calc(100vw - 20px);max-block-size:calc(100vh - 26px);max-block-size:calc(100dvh - 26px);overflow:auto;overscroll-behavior:contain}

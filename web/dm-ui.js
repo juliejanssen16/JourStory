@@ -26,7 +26,7 @@ async function dmLoad(seq){
  const chat=await api('/dm/'+dmPeerId);if(seq!==state.seq)return;
  dmConversation(chat);await dmRead(chat);
 }
-const dmEmojiNames=[['❤️','Love'],['👍','Like'],['🥰','Care'],['😂','Laugh'],['😮','Wow'],['😢','Sad']];
+const dmEmojiNames=[['❤️','Love'],['👍','Like'],['🥰','Care'],['😊','Smile'],['😂','Laugh'],['😮','Wow'],['😢','Sad']];
 function dmReactionButtons(mid,reactions=[],all=false){
  return dmEmojiNames.map(([emoji,title])=>{
   const r=reactions.find(x=>x.emoji===emoji),selected=!!r?.selected,count=Number(r?.count)||0;
@@ -44,7 +44,7 @@ function dmThreadMarkup(items){
 function dmConversation(chat){
  const p=chat.peer,items=chat.messages,peer=p.id;
  main.innerHTML=head(p.display_name,'@'+p.handle,'<button class="secondary" data-action="dm-back">All messages</button>')+
- '<section class="panel dm-chat"><div class="dm-chat-head">'+avatar(p)+'<div><strong>Private conversation</strong><small>Text &amp; GIF stickers · 30-day expiry · <span id="dm-update-status" role="status">'+(dmLiveReady&&dmReceivedSignal?'Live':'Auto-updating')+'</span></small></div><div class="dm-tools"><button class="secondary" data-action="dm-refresh">Refresh</button><button class="secondary" data-action="dm-block" data-id="'+e(peer)+'">Block</button><button class="secondary" data-action="dm-erase" data-id="'+e(peer)+'">Delete chat</button></div></div><p class="fineprint">'+e(dmRules)+'</p><div class="dm-thread" aria-label="Conversation">'+dmThreadMarkup(items)+'</div><div class="dm-typing" id="dm-typing-bubble" role="status" aria-live="polite" hidden></div><form id="dm-send-form" data-peer="'+e(peer)+'"><label class="comment-compose-label">Your message<textarea name="text" rows="4" maxlength="1000" placeholder="Write a kind message or choose a GIF…">'+e(dmDrafts.get(peer)||'')+'</textarea></label>'+gifControl('dm:'+peer)+privacySharingCheck()+'<p class="error-text" role="alert"></p><button class="primary" type="submit">Send message</button></form></section>';
+ '<section class="panel dm-chat"><div class="dm-chat-head">'+avatar(p)+'<div><strong>Private conversation</strong><small>Text &amp; GIF stickers · 30-day expiry · <span id="dm-update-status" role="status">'+(dmLiveReady&&dmReceivedSignal?'Live':'Auto-updating')+'</span></small></div><div class="dm-tools"><button class="secondary" data-action="dm-refresh">Refresh</button><button class="secondary" data-action="dm-block" data-id="'+e(peer)+'">Block</button><button class="secondary" data-action="dm-erase" data-id="'+e(peer)+'">Delete chat</button></div></div><p class="fineprint">'+e(dmRules)+'</p><div class="dm-thread" aria-label="Conversation">'+dmThreadMarkup(items)+'</div><div class="dm-typing" id="dm-typing-bubble" role="status" aria-live="polite" hidden></div><form id="dm-send-form" data-peer="'+e(peer)+'"><label class="comment-compose-label">Your message<textarea name="text" rows="4" maxlength="1000" placeholder="Write a kind message or choose a GIF…">'+e(dmDrafts.get(peer)||'')+'</textarea></label>'+'<div class="compose-assists">'+emojiControl()+gifControl('dm:'+peer)+'</div>'+privacySharingCheck()+'<p class="error-text" role="alert"></p><button class="primary" type="submit">Send message</button></form></section>';
  dmFingerprint=dmSignature(items);dmLastPoll=Date.now();const thread=main.querySelector('.dm-thread');thread.scrollTop=thread.scrollHeight;dmRenderTyping(chat);
 }
 function dmRenderTyping(chat){

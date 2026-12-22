@@ -71,6 +71,7 @@ const changed=await ok(reactionPath,'u2','POST',{emoji:'🥰'});
 assert.equal(changed.reactions.find(r=>r.emoji==='🥰').selected,true);
 assert.equal(changed.reactions.find(r=>r.emoji==='❤️').count,1);
 assert.ok((await ok('/api/export','u2')).commentReactions.some(r=>r.comment===commentId&&r.emoji==='🥰'));
+assert.ok((await ok(reactionPath,'u2','POST',{emoji:'😊'})).reactions.some(r=>r.emoji==='😊'&&r.selected));
 assert.deepEqual((await ok(reactionPath,'u2','POST',{emoji:null})).reactions,[{emoji:'❤️',count:1,selected:false}]);
 
 const disposable=crypto.randomUUID();
@@ -135,6 +136,7 @@ assert.deepEqual((await ok('/api/dm/'+a.profile.id,'u2')).messages[0].reactions,
 assert.ok((await ok('/api/export','u2')).directMessageReactions.some(r=>r.message===msg.id&&r.emoji==='❤️'));
 const differentDm=(await ok(dmReactPath,'u2','POST',{emoji:'🥰'})).reactions;
 assert.equal(differentDm.find(r=>r.emoji==='🥰').selected,true);assert.equal(differentDm.find(r=>r.emoji==='❤️').count,1);
+assert.ok((await ok(dmReactPath,'u2','POST',{emoji:'😊'})).reactions.some(r=>r.emoji==='😊'&&r.selected));
 assert.deepEqual((await ok(dmReactPath,'u2','POST',{emoji:null})).reactions,[{emoji:'❤️',count:1,selected:false}]);
 
 assert.equal((await ok('/api/dm','u2')).peers[0].unread,1);

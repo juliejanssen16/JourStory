@@ -1,6 +1,6 @@
 import vm from 'node:vm';import fs from 'node:fs';import assert from 'node:assert/strict';
 const handlers={};const context={document:{querySelector(){return{}},addEventListener(k,fn){(handlers[k]??=[]).push(fn)}},window:{},setInterval(){},setTimeout(){},clearTimeout(){},JSAuth:{}};vm.createContext(context);
-for(const f of ['gif-catalog.js','gif-ui.js','dm-ui.js','client.js'])vm.runInContext(fs.readFileSync('web/'+f,'utf8').replace(/\ninit\(\);\s*$/,''),context);
+for(const f of ['gif-catalog.js','gif-ui.js','emoji-ui.js','dm-ui.js','client.js'])vm.runInContext(fs.readFileSync('web/'+f,'utf8').replace(/\ninit\(\);\s*$/,''),context);
 const count=vm.runInContext('Object.keys(GIF_CATALOG).length',context);assert.equal(count,20);
 assert.equal(context.gifMarkup('https://evil.test/gif'),'');assert.equal(context.gifMarkup('__proto__'),'');assert.match(context.gifMarkup('heart'),/data:image\/png;base64/);assert.doesNotMatch(context.gifMarkup('heart'),/data:image\/gif;base64/);
 assert.match(context.gifMarkup('heart'),/Play GIF: Sending love/);assert.match(context.gifChoices('coffee'),/Coffee time/);assert.doesNotMatch(context.gifChoices('coffee'),/Sending love/);

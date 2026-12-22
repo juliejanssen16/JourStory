@@ -3,7 +3,7 @@ const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:
 const err=(message,status=400)=>json({error:message},status);
 const now=()=>Date.now(), uid=()=>crypto.randomUUID();
 const colors=['rose','lavender','peach','sage','blue','plum'];
-const commentEmojis=['❤️','👍','🥰','😂','😮','😢'];
+const commentEmojis=['❤️','👍','🥰','😊','😂','😮','😢'];
 const gifIds=new Set(['heart','hug','hello','good-morning','good-night','thank-you','proud','you-got-this','yay','laugh','wow','sad','thinking','sleepy','coffee','flowers','rainbow','sparkle','okay','celebrate']);
 const validGif=id=>id===undefined||id===null||(typeof id==='string'&&gifIds.has(id));
 const TERMS_VERSION='2026-12-22-safety-5';
