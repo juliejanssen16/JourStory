@@ -26,6 +26,24 @@ assert.equal((await request('/api/post/'+p.id,'u2')).status,404);
 assert.equal((await ok('/api/person/'+a.profile.id,'u2')).profile.private,true);
 assert.equal((await ok('/api/explore?q=Alice','u2')).people[0].private,true);
 assert.equal((await ok('/api/explore?q=friendly','u2')).people.length,0);
+assert.equal((await ok('/api/explore','u2')).people.length,0);
+assert.equal((await request('/api/discoverability','u1','POST',{active:true})).status,400);
+assert.equal((await ok('/api/discoverability','u1','POST',{active:true,informed:true})).profile.discoverable,true);
+assert.equal((await request('/api/explore')).status,401);
+const discovered=(await ok('/api/explore','u2')).people[0];
+assert.equal(discovered.display_name,'Alice');
+assert.equal(discovered.bio,'A friendly developer');
+assert.equal(discovered.discoverable,true);
+assert.equal(discovered.private,true);
+assert.equal((await ok('/api/person/'+a.profile.id,'u2')).posts.length,0);
+assert.equal((await request('/api/post/'+p.id,'u2')).status,404);
+assert.equal((await ok('/api/follow/'+a.profile.id,'u2','POST',{active:true})).requested,true);
+assert.equal((await ok('/api/person/'+a.profile.id,'u2')).posts.length,0);
+await ok('/api/follow/'+a.profile.id,'u2','POST',{active:false});
+await ok('/api/discoverability','u1','POST',{active:false});
+assert.equal((await ok('/api/explore','u2')).people.length,0);
+assert.equal((await ok('/api/person/'+a.profile.id,'u2')).profile.display_name,'alice');
+
 async function requestConnection(from,to,targetId){const issued=await ok('/api/connection-code',to,'POST',{action:'generate'});assert.match(issued.code,/^[a-f0-9]{32}$/);return ok('/api/follow/'+targetId,from,'POST',{active:true,code:issued.code});}
 async function connect(from,to,targetId,requesterId){
  const requestResult=await requestConnection(from,to,targetId);assert.equal(requestResult.requested,true);

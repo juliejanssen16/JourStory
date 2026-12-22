@@ -18,6 +18,7 @@ export async function makeEnv(){
  await pg.exec(readFileSync(new URL('../supabase/migrations/20261222232200_dm_reactions.sql',import.meta.url),'utf8'));
  await pg.exec("CREATE SCHEMA realtime; CREATE TABLE realtime.messages(topic text, extension text, payload jsonb, event text, private boolean); ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY; CREATE FUNCTION realtime.topic() RETURNS text LANGUAGE sql STABLE AS $$SELECT current_setting('realtime.topic',true)$$; CREATE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$SELECT NULL::uuid$$; CREATE FUNCTION realtime.send(payload jsonb,event text,topic text,private boolean) RETURNS void LANGUAGE sql AS $$INSERT INTO realtime.messages VALUES(topic,'broadcast',payload,event,private)$$;");
  await pg.exec(readFileSync(new URL('../supabase/migrations/20261222232600_live_dm_typing.sql',import.meta.url),'utf8'));
+ await pg.exec(readFileSync(new URL("../supabase/migrations/20261222233700_discover.sql",import.meta.url),"utf8"));
  await pg.exec("SET search_path TO jourstory,public");
  const tx={async unsafe(sql,args){const r=await pg.query(sql,args);const rows=r.rows.map(row=>Object.fromEntries(Object.entries(row).map(([k,v])=>[k,typeof v==='bigint'?Number(v):v])));rows.count=r.affectedRows||0;return rows}};
  const objects=new Map(),dmSignals=[];

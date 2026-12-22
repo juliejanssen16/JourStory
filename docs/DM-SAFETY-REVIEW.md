@@ -1,5 +1,7 @@
 # JourStory mutual-follower messaging addendum
 
+**Later limited amendment:** see [Discovery and pilot expansion](DISCOVERY-AND-PILOT-EXPANSION.md) for the optional Discover feature and reviewed invitation-only 50-account tier. This original review remains unchanged in scope otherwise.
+
 **Owner review required before enabling.** This is a separate, optional expansion of the existing invitation-only pilot. It does not authorise public registration, any minors, monetisation, AI scanning or private conversations about sensitive information. The original GDPR self-assessment's no-DM restriction remains in force until the operator reads this addendum and enables the feature herself. This is a practical risk review, not a guarantee of legal compliance.
 
 ## Data and purposes

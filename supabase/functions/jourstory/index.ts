@@ -53,8 +53,8 @@ Deno.serve(async(request:Request)=>{
   const identity=cron?null:await identityFor(request);
   if(origin&&!origins.includes(origin))return out(origin,403,{error:"Origin not allowed."});
   if(path==="/api/config"&&request.method==="GET"){
-   const settings=await sql`SELECT mode,community_paused,instant_reviewed,controller_reviewed_at,controller_review_version,policy_version,safety_checked_at,instant_operated FROM jourstory.signup_control WHERE slot=1`;
-   const g=settings[0],monitorExpired=!!g?.instant_operated&&(!g.safety_checked_at||g.safety_checked_at<=Date.now()-86400000),available=cfg("JOURSTORY_OPEN_REGISTRATION")==="1"&&!g?.community_paused&&!monitorExpired;
+   const settings=await sql`SELECT mode,community_paused,instant_reviewed,controller_reviewed_at,controller_review_version,policy_version,safety_checked_at,instant_operated,max_accounts FROM jourstory.signup_control WHERE slot=1`;
+   const g=settings[0],monitorExpired=!!g?.instant_operated&&(!g.safety_checked_at||g.safety_checked_at<=Date.now()-86400000),available=cfg("JOURSTORY_OPEN_REGISTRATION")==="1"&&!g?.community_paused&&!monitorExpired&&!(g?.mode==="invite"&&g?.max_accounts>25&&(!g.safety_checked_at||g.safety_checked_at<=Date.now()-86400000));
    const instant=available&&cfg("JOURSTORY_INSTANT_AVAILABLE")==="1"&&g?.mode==="public"&&g?.instant_reviewed&&g?.controller_reviewed_at!=null&&g?.controller_review_version===g?.policy_version;
    return out(origin,200,{registrationOpen:!!(instant||(available&&g?.mode==="invite")),emailRegistration:cfg("JOURSTORY_EMAIL_REGISTRATION")==="1",googleReady:false,inviteOnly:!instant});
   }
@@ -62,10 +62,10 @@ Deno.serve(async(request:Request)=>{
   const result=await sql.begin(async(tx)=>{
    await tx.unsafe("SET LOCAL search_path TO jourstory, public");
    const db=pgAdapter(tx);
-   const gate=await tx`SELECT mode,community_paused,instant_reviewed,controller_reviewed_at,controller_review_version,policy_version,safety_checked_at,instant_operated FROM jourstory.signup_control WHERE slot=1`;
+   const gate=await tx`SELECT mode,community_paused,instant_reviewed,controller_reviewed_at,controller_review_version,policy_version,safety_checked_at,instant_operated,max_accounts FROM jourstory.signup_control WHERE slot=1`;
    const pilotAvailable=cfg("JOURSTORY_OPEN_REGISTRATION")==="1";
    const g=gate[0],instantAvailable=cfg("JOURSTORY_INSTANT_AVAILABLE")==="1",monitorExpired=!!g?.instant_operated&&(!g.safety_checked_at||g.safety_checked_at<=Date.now()-86400000);
-   const isInviteMode=pilotAvailable&&!g?.community_paused&&!monitorExpired&&g?.mode==="invite";
+   const isInviteMode=pilotAvailable&&!g?.community_paused&&!monitorExpired&&g?.mode==="invite"&&!(g.max_accounts>25&&(!g.safety_checked_at||g.safety_checked_at<=Date.now()-86400000));
    const isInstantMode=pilotAvailable&&instantAvailable&&!g?.community_paused&&!monitorExpired&&g?.mode==="public"&&g?.instant_reviewed&&g?.controller_reviewed_at!=null&&g?.controller_review_version===g?.policy_version;
    const hasInvite=!identity||!!(await tx`SELECT 1 FROM jourstory.signup_invites WHERE email=lower(${identity.email}) AND expires_at>now() LIMIT 1`)[0];
    const env={DB:db,BUCKET:storageAdapter(service,db),LEGAL:legal,OWNER_EMAIL:cfg("JOURSTORY_OWNER_EMAIL"),ALLOWED_ORIGINS:origins,JOURSTORY_OPEN_REGISTRATION:(isInstantMode||(isInviteMode&&hasInvite))?"1":"0",JOURSTORY_PILOT_AVAILABLE:pilotAvailable,JOURSTORY_INSTANT_AVAILABLE:instantAvailable,JOURSTORY_COMMUNITY_PAUSED:!!g?.community_paused||monitorExpired,JOURSTORY_VISITOR_NOTICES:cfg("JOURSTORY_VISITOR_NOTICES"),CRON_AUTHORIZED:cron,DM_SIGNAL:(account:string)=>{if(/^[a-f0-9-]{36}$/.test(account))dmTopics.add("jourstory-inbox:"+account)}};

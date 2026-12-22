@@ -1,5 +1,7 @@
 # JourStory — AVG/GDPR self-assessment and operator guide
 
+**Later limited amendment:** see [Discovery and pilot expansion](DISCOVERY-AND-PILOT-EXPANSION.md) for the optional Discover feature and reviewed invitation-only 50-account tier. This original review remains unchanged in scope otherwise.
+
 **Version:** 2026-12-22-privacy-3 · Prepared 22 December 2026
 
 **Scope and decision:** non-commercial, Netherlands-based personal hobby social network, with an invitation-only 18+ pilot of at most 25 verified accounts (including operator). Public website pages are informational; member content is never available to anonymous visitors. The operator chooses people she personally knows are adults and who agree to take part. Unrestricted enrollment, anonymous member posting, paid service, advertising, direct messaging, targeted recommendations and processing of sensitive personal data are outside this assessed scope. Public or automatically approved account creation remains closed. This is a practical controller self-assessment for this narrowly defined service, not a lawyer's opinion, supervisory approval or certification. The operator must read and confirm this assessment before enabling the pilot. If a legal obligation cannot be met without outside help, change or keep the relevant processing disabled; do not pretend a disclaimer removes it.

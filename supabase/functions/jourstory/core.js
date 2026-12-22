@@ -11,7 +11,7 @@ const accepted=p=>!!p&&p.age_confirmed===1&&p.accepted_version===TERMS_VERSION;
 const first=(db,s,...a)=>db.prepare(s).bind(...a).first();
 const rows=async(db,s,...a)=>(await db.prepare(s).bind(...a).all()).results||[];
 const run=(db,s,...a)=>db.prepare(s).bind(...a).run();
-const publicProfile=p=>p&&({id:p.id,handle:p.handle,display_name:p.display_name,bio:p.bio,color:p.color,created:p.created,has_avatar:!!p.avatar_key});
+const publicProfile=p=>p&&({id:p.id,handle:p.handle,display_name:p.display_name,bio:p.bio,color:p.color,created:p.created,has_avatar:!!p.avatar_key,discoverable:!!p.discoverable});
 const safeText=(v,max)=>typeof v==='string'&&v.trim().length<=max?v.trim():null;
 const sharingReviewed=d=>d.privacyReviewed===true;
 const sharingError=()=>err('Check the privacy reminder before sharing. Do not include sensitive information or other people’s private details.');
@@ -28,10 +28,18 @@ async function connectionState(db,viewer,target){
  const r=await first(db,'SELECT approved_viewer(?,?) AS approved, EXISTS(SELECT 1 FROM follow_requests WHERE actor=? AND target=? AND created>?) AS requested',viewer,target,viewer,target,now()-30*DAY);
  return {approved:!!r?.approved,requested:!!r?.requested};
 }
+async function discoveryOpen(db){
+ const c=await first(db,'SELECT mode,instant_operated,community_paused FROM signup_control WHERE slot=1');
+ return !!c&&!c.instant_operated&&!c.community_paused&&c.mode!=='public';
+}
+async function discoverableTo(db,viewer,target){
+ return !!await first(db,'SELECT 1 WHERE member_visible(?,?) AND EXISTS(SELECT 1 FROM profiles WHERE id=? AND discoverable AND age_confirmed=1 AND accepted_version=?)',viewer,target,target,TERMS_VERSION)&&await discoveryOpen(db);
+}
 async function profileFor(db,viewer,p){
  const {approved,requested}=await connectionState(db,viewer,p.id);
- if(!approved)return {id:p.id,handle:p.handle,display_name:p.handle,bio:'',color:'rose',has_avatar:false,following:false,requested,private:true};
- return {...p,following:viewer!==p.id,requested:false,private:false};
+ const discovery=await discoverableTo(db,viewer,p.id);
+ if(!approved)return {id:p.id,handle:p.handle,display_name:discovery?p.display_name:p.handle,bio:discovery?p.bio:'',color:discovery?p.color:'rose',has_avatar:discovery&&!!p.has_avatar,following:false,requested,private:true,discoverable:discovery};
+ return {...p,following:viewer!==p.id,requested:false,private:false,discoverable:discovery};
 }
 async function body(req){
  if(!req.headers.get('content-type')?.includes('application/json'))throw Object.assign(new Error('Use JSON.'),{status:415});
@@ -301,6 +309,13 @@ export async function handler(request,env,identity=null){
   if(!ownMedia)return err('Review the updated terms and confirm you are 18 or older before using JourStory.',403);
  }
 
+ if(path==='/api/discoverability'&&method==='POST'){
+  const d=await body(request);
+  if(typeof d.active!=='boolean')return err('Choose a visibility setting.');
+  if(d.active&&(d.informed!==true||!await discoveryOpen(db)))return err('Read the Discover notice first. Discovery is limited to the invited adult beta.');
+  await run(db,'UPDATE profiles SET discoverable=? WHERE id=?',d.active,id);
+  return json({profile:publicProfile(await first(db,'SELECT * FROM profiles WHERE id=?',id))});
+ }
  if(path==='/api/avatar'&&method==='POST'){
   const d=await body(request);if(d.photo&&!sharingReviewed(d))return sharingError();if(d.photo!==null&&typeof d.photo!=='string')return err('Choose a photo or remove it.');
   if(d.photo&&!env.BUCKET)return err('Photo storage is not ready.',503);
@@ -328,7 +343,7 @@ export async function handler(request,env,identity=null){
   await run(db,'DELETE FROM stories WHERE id=? AND author=?',storyId,id);return json({ok:true});
  }
  if(path.startsWith('/media/avatar/')&&method==='GET'){
-  const target=path.split('/').pop();if(!validId(target)||!(await connectionState(db,id,target)).approved)return err('Not found.',404);
+  const target=path.split('/').pop();if(!validId(target)||(!(await connectionState(db,id,target)).approved&&!await discoverableTo(db,id,target)))return err('Not found.',404);
   const u=await first(db,'SELECT avatar_key FROM profiles WHERE id=?',target);if(!u?.avatar_key||!env.BUCKET)return err('Not found.',404);
   const o=await env.BUCKET.get(u.avatar_key);if(!o)return err('Not found.',404);
   return new Response(o.body,{headers:{...headers,'content-type':o.httpMetadata?.contentType||'image/jpeg','cache-control':'private, no-store'}});
@@ -352,10 +367,10 @@ export async function handler(request,env,identity=null){
  if(path==='/api/explore'&&method==='GET'){
   const q=(url.searchParams.get('q')||'').trim().slice(0,80).replace(/^@/,'');const pattern='%'+q.replace(/[%_]/g,' ')+'%';
   if(await limited(db,id,'search',90))return err('Please slow down your searches.',429);
-  // Unknown accounts are only discoverable by exact handle. Never return their names, bios or photos.
+  // Only explicitly listed profiles are browsable by all signed-in invited members.
   const list=await rows(db,`SELECT u.id,u.handle,u.display_name,u.bio,u.color,(u.avatar_key IS NOT NULL) AS has_avatar FROM profiles u
-  WHERE u.id<>? AND member_visible(?,u.id) AND ((approved_viewer(?,u.id) AND (u.handle ILIKE ? OR u.display_name ILIKE ? OR u.bio ILIKE ?)) OR u.handle=lower(?))
-  ORDER BY u.created DESC LIMIT 30`,id,id,id,pattern,pattern,pattern,q);
+  WHERE u.id<>? AND member_visible(?,u.id) AND ((approved_viewer(?,u.id) AND (u.handle ILIKE ? OR u.display_name ILIKE ? OR u.bio ILIKE ?)) OR (? AND u.discoverable AND u.age_confirmed=1 AND u.accepted_version=? AND (u.handle ILIKE ? OR u.display_name ILIKE ? OR u.bio ILIKE ?)) OR u.handle=lower(?))
+  ORDER BY u.handle LIMIT 50`,id,id,id,pattern,pattern,pattern,await discoveryOpen(db),TERMS_VERSION,pattern,pattern,pattern,q);
   const people=await Promise.all(list.map(u=>profileFor(db,id,u)));
   return json({people,posts:q?await postRows(db,id,'AND p.body ILIKE ?',[pattern]):[]});
  }
@@ -454,9 +469,11 @@ export async function handler(request,env,identity=null){
    const state=await connectionState(db,id,target);if(state.approved||state.requested)return json({ok:true,following:state.approved,requested:state.requested});
    if(await limited(db,id,'follow-request',5,DAY))return err('You can try five new follow requests per day.',429);
    const code=typeof d.code==='string'?d.code.trim().toLowerCase():'';
-   if(!/^[a-f0-9]{32}$/.test(code))return err('Ask this person privately for their one-time connection code.');
-   const consumed=await run(db,'DELETE FROM connection_codes WHERE target=? AND digest=? AND expires>?',target,await codeDigest(code),now());
-   if(!consumed.meta?.changes)return err('That connection code is incorrect, expired or already used. Ask for a new one.');
+   if(!await discoverableTo(db,id,target)){
+    if(!/^[a-f0-9]{32}$/.test(code))return err('Ask this person privately for their one-time connection code.');
+    const consumed=await run(db,'DELETE FROM connection_codes WHERE target=? AND digest=? AND expires>?',target,await codeDigest(code),now());
+    if(!consumed.meta?.changes)return err('That connection code is incorrect, expired or already used. Ask for a new one.');
+   }
    await run(db,'INSERT INTO follow_requests(actor,target,created) VALUES(?,?,?) ON CONFLICT(actor,target) DO UPDATE SET created=excluded.created',id,target,now());
    return json({ok:true,following:false,requested:true});
   }
@@ -578,7 +595,7 @@ export async function handler(request,env,identity=null){
  if(path==='/api/moderation/invites'&&method==='GET'&&admin){
   const settings=await first(db,'SELECT mode,max_accounts,controller_reviewed_at,controller_review_version,community_paused,instant_reviewed,safety_checked_at,instant_operated FROM signup_control WHERE slot=1');
   const invites=await rows(db,'SELECT email,created_at,expires_at FROM signup_invites WHERE expires_at>now() ORDER BY expires_at');
-  return json({mode:settings?.mode||'closed',cap:settings?.max_accounts||25,available:!!env.JOURSTORY_PILOT_AVAILABLE,instantAvailable:!!env.JOURSTORY_INSTANT_AVAILABLE,communityPaused:!!settings?.community_paused,monitoringExpired:!!settings?.instant_operated&&(!settings.safety_checked_at||settings.safety_checked_at<=now()-DAY),safetyCheckedAt:settings?.safety_checked_at||null,reviewedAt:settings?.controller_reviewed_at||null,reviewVersion:settings?.controller_review_version||null,invites});
+  return json({mode:settings?.mode||'closed',cap:settings?.max_accounts||25,inviteReviewDue:settings?.mode==='invite'&&settings.max_accounts>25&&(!settings.safety_checked_at||settings.safety_checked_at<=now()-DAY),available:!!env.JOURSTORY_PILOT_AVAILABLE,instantAvailable:!!env.JOURSTORY_INSTANT_AVAILABLE,communityPaused:!!settings?.community_paused,monitoringExpired:!!settings?.instant_operated&&(!settings.safety_checked_at||settings.safety_checked_at<=now()-DAY),safetyCheckedAt:settings?.safety_checked_at||null,reviewedAt:settings?.controller_reviewed_at||null,reviewVersion:settings?.controller_review_version||null,invites});
  }
  if(path==='/api/moderation/invites'&&method==='POST'&&admin){
   const d=await body(request),email=typeof d.email==='string'?d.email.toLowerCase().trim():'';
@@ -586,7 +603,7 @@ export async function handler(request,env,identity=null){
   if(d.action==='revoke'){await run(db,'DELETE FROM signup_invites WHERE email=?',email);return json({ok:true});}
   if(d.adultKnown!==true||d.permission!==true)return err('Confirm you know this person is an adult and have permission to invite them.');
   const days=Number(d.days);if(![1,3,7,14,30].includes(days))return err('Choose an invitation expiry.');
-  const count=await first(db,'SELECT count(*) AS n FROM signup_invites WHERE expires_at>now() AND email<>?',email);if(count.n>=24)return err('The first pilot allows up to 24 active invitations.',429);
+  const count=await first(db,'SELECT count(*) AS n FROM signup_invites WHERE expires_at>now() AND email<>?',email),cap=await first(db,'SELECT max_accounts FROM signup_control WHERE slot=1');if(count.n>=Math.min(49,Number(cap.max_accounts)-1))return err('The current pilot invitation limit has been reached.',429);
   await run(db,'INSERT INTO signup_invites(email,expires_at) VALUES(?,now()+?*interval \'1 day\') ON CONFLICT(email) DO UPDATE SET expires_at=excluded.expires_at,created_at=now()',email,days);
   return json({ok:true});
  }
@@ -599,7 +616,7 @@ export async function handler(request,env,identity=null){
   }else if(d.mode==='invite'){
    if(!env.JOURSTORY_PILOT_AVAILABLE||d.reviewed!==true||d.monitoring!==true||d.adultOnly!==true)return err('Confirm the privacy assessment, monitoring availability, and selected adult-only invitation rules first.');
    const gate=await first(db,'SELECT community_paused FROM signup_control WHERE slot=1');if(gate?.community_paused)return err('Resume the community before opening registration.');
-   await run(db,'UPDATE signup_control SET mode=?,max_accounts=25,controller_reviewed_at=?,controller_review_version=?,instant_reviewed=false WHERE slot=1','invite',now(),TERMS_VERSION);
+   await run(db,'UPDATE signup_control SET mode=?,max_accounts=least(max_accounts,50),controller_reviewed_at=?,controller_review_version=?,instant_reviewed=false WHERE slot=1','invite',now(),TERMS_VERSION);
   }else await run(db,"UPDATE signup_control SET mode='closed',instant_reviewed=false WHERE slot=1");
   return json({ok:true,mode:d.mode});
  }
