@@ -1,0 +1,3 @@
+project_id = "jourstory"
+[functions.jourstory]
+verify_jwt = false

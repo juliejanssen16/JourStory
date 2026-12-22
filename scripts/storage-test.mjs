@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
-const source=fs.readFileSync(new URL('../worker/storage.js',import.meta.url),'utf8');
+const source=fs.readFileSync(new URL('../web/storage.js',import.meta.url),'utf8');
 const CHOICE='jourstory-storage-choice-v1',COMFORT='jourstory-comfort',LEGACY='jourstory-comfort-consent';
 function simulate(initial={},fail=false){
  const store=new Map(Object.entries(initial)),reads=[],writes=[],classes=new Set(),container={innerHTML:''};

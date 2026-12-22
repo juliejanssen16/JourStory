@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
-import worker from '../dist/server/index.js';
-import {makeEnv} from './local-env.mjs';
-const env=makeEnv();
+import {handler} from '../supabase/functions/jourstory/core.js';
+import {makeEnv} from './postgres-test-env.mjs';
+const env=await makeEnv();
 async function request(path,auth=null,method='GET',data,moreHeaders={}){
- const headers={...(auth?{'oai-authenticated-user-id':auth}:{}),...(method!=='GET'?{'content-type':'application/json','x-jourstory':'1','origin':'https://jourstory.test'}:{}),...moreHeaders};
- const res=await worker.fetch(new Request('https://jourstory.test'+path,{method,headers,body:method==='GET'?undefined:JSON.stringify(data||{})}),env,{});
+ const headers={...(method!=='GET'?{'content-type':'application/json','x-jourstory':'1','origin':'https://jourstory.test'}:{}),...moreHeaders};
+ const identity=auth?{id:auth,email:auth==='u1'?'owner@example.test':auth+'@example.test',emailConfirmed:true}:null;
+ const res=await handler(new Request('https://jourstory.test'+path,{method,headers,body:method==='GET'?undefined:JSON.stringify(data||{})}),env,identity);
  const type=res.headers.get('content-type')||'';return {status:res.status,data:type.includes('application/json')?await res.json():await res.arrayBuffer(),type}
 }
 const ok=async(...args)=>{const r=await request(...args);assert.ok(r.status<300,JSON.stringify(r));return r.data};
 assert.equal((await ok('/api/me')).signedIn,false);
-const terms={ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,version:'2026-12-22-beta-3'};
+const terms={ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,version:'2026-12-22-supabase-1'};
 assert.equal((await request('/api/profile','u1','POST',{handle:'alice',display_name:'Alice'})).status,400);
 assert.equal((await ok('/api/legal')).age,18);
 assert.equal((await request('/api/feed')).status,401);
@@ -24,7 +25,7 @@ await ok('/api/post/'+p.id+'/like','u2','POST',{active:true});
 await ok('/api/post/'+p.id+'/save','u2','POST',{active:true});
 await ok('/api/post/'+p.id+'/comments','u2','POST',{text:'Lovely!'});
 assert.equal((await ok('/api/post/'+p.id+'/comments','u1')).comments[0].body,'Lovely!');
-const my=await ok('/api/feed','u1');assert.equal(my.posts[0].likes,1);assert.equal(my.posts[0].comments,1);assert.equal(my.posts[0].liked,0);assert.equal(my.posts[0].saved,0);
+const my=await ok('/api/feed','u1');assert.equal(my.posts[0].likes,1);assert.equal(my.posts[0].comments,1);assert.equal(Boolean(my.posts[0].liked),false);assert.equal(Boolean(my.posts[0].saved),false);
 assert.equal((await ok('/api/feed?mode=saved','u2')).posts.length,1);
 assert.equal((await ok('/api/feed?mode=saved','u1')).posts.length,0);
 assert.equal((await ok('/api/activity','u1')).notices.length,3);
@@ -44,7 +45,7 @@ assert.equal((await request('/media/'+photo.id,'u1')).status,404);
 await ok('/api/block/'+b.profile.id,'u1','POST',{active:true});assert.equal((await ok('/api/feed','u2')).posts.length,0);assert.equal((await request('/api/person/'+b.profile.id,'u1')).status,404);
 await ok('/api/block/'+b.profile.id,'u1','POST',{active:false});assert.equal((await ok('/api/feed','u2')).posts.length,1);
 // Existing account policy gate; rights remain available.
-env.sqlite.prepare("UPDATE profiles SET age_confirmed=0,accepted_version=NULL WHERE auth_id=?").run('u2');
+await env.pg.query("UPDATE profiles SET age_confirmed=0,accepted_version=NULL WHERE auth_id=$1",['u2']);
 assert.equal((await ok('/api/me','u2')).termsRequired,true);
 assert.equal((await request('/api/feed','u2')).status,403);
 assert.equal((await ok('/api/export','u2')).profile.handle,'bob');
@@ -68,10 +69,10 @@ const decision=(await ok('/api/safety','u2')).actions.find(x=>x.target_id===stor
 await ok('/api/appeal/'+decision.id,'u2','POST',{appeal:'Please review the test.'});
 await ok('/api/moderation/appeal/'+decision.id,'u1','POST',{action:'restored',reason:'Test restoration'});
 assert.equal((await ok('/api/stories','u1')).stories.length,1);
-env.sqlite.prepare('UPDATE stories SET expires=? WHERE id=?').run(Date.now()-10,story.id);
+await env.pg.query('UPDATE stories SET expires=$1 WHERE id=$2',[Date.now()-10,story.id]);
 assert.equal((await request('/media/story/'+story.id,'u1')).status,404);
 assert.equal((await ok('/api/stories','u1')).stories.length,0);
-assert.ok(!env.objects.has('stories/'+story.id));
+await ok('/api/maintenance','u1','POST');assert.ok(!env.objects.has('stories/'+story.id));
 assert.equal((await request('/api/legal/notice',null,'POST',{location:'https://jourstory.test/#post/'+p.id,explanation:'Test notice',goodFaith:true})).status,400);
 const notice=await ok('/api/legal/notice',null,'POST',{name:'Test Reporter',email:'reporter@example.test',location:'https://jourstory.test/#post/'+p.id,explanation:'Synthetic illegal-content notice',goodFaith:true});
 assert.ok(notice.reference);
@@ -89,7 +90,7 @@ env.BUCKET.delete=async()=>{throw new Error('Simulated storage outage')};
 await ok('/api/post/'+retryPost.id,'u2','DELETE');
 assert.equal((await request('/media/'+retryPost.id,'u1')).status,404);
 assert.ok(env.objects.has('posts/'+retryPost.id));
-assert.ok(env.sqlite.prepare('SELECT * FROM media_cleanup_queue WHERE object_key=?').get('posts/'+retryPost.id));
+assert.ok((await env.pg.query('SELECT * FROM media_cleanup_queue WHERE object_key=$1',['posts/'+retryPost.id])).rows[0]);
 assert.equal((await request('/api/maintenance','u2','POST')).status,404);
 assert.equal((await request('/api/maintenance','u2')).status,404);
 const failedCleanup=await ok('/api/maintenance','u1','POST');
@@ -102,27 +103,20 @@ env.objects.get(oldOrphan).uploaded=new Date(Date.now()-2*86400000);
 env.objects.get(unknown).uploaded=new Date(Date.now()-2*86400000);
 // Even a moderation-hidden post remains referenced; we preserve its image until the owner erases it.
 env.objects.get('posts/'+photo.id).uploaded=new Date(Date.now()-2*86400000);
-let scheduledPromise;await worker.scheduled({},env,{waitUntil(p){scheduledPromise=p}});await scheduledPromise;
+await ok('/api/maintenance','u1','POST');
 assert.ok(!env.objects.has(oldOrphan));assert.ok(!env.objects.has('posts/'+retryPost.id));assert.ok(env.objects.has(freshOrphan));assert.ok(env.objects.has(unknown));assert.ok(env.objects.has('posts/'+photo.id));
 const cleanup=await ok('/api/maintenance','u1');assert.ok(cleanup.last_success&&cleanup.pending===0);
-await ok('/api/post/'+photo.id,'u2','DELETE');assert.ok(!env.objects.has('posts/'+photo.id));
+await ok('/api/post/'+photo.id,'u2','DELETE');await ok('/api/maintenance','u1','POST');assert.ok(!env.objects.has('posts/'+photo.id));
 await env.BUCKET.delete([freshOrphan,unknown]);
-// Production release lock and private-only service authorization.
+// Production release lock and own backend authentication, no OpenAI identity bridge.
 env.JOURSTORY_OPEN_REGISTRATION='0';
 assert.equal((await ok('/api/me','new-visitor')).registrationOpen,false);
 assert.equal((await request('/api/profile','new-visitor','POST',{handle:'stranger',display_name:'Uninvited',...terms})).status,403);
 assert.equal((await ok('/api/me','u1')).profile.handle,'alice');
-assert.equal((await request('/api/maintenance-job',null,'POST',{}, {origin:'', 'x-jourstory-service-maintenance':'1'})).status,403);
-env.JOURSTORY_PRIVATE_CLEANUP='1';env.JOURSTORY_PRIVATE_ORIGIN='https://jourstory.test';
-assert.equal((await request('/api/maintenance-job',null,'POST',{}, {'x-jourstory-service-maintenance':'1'})).status,403); // browser Origin denied
-assert.equal((await request('/api/maintenance-job','u2','POST',{}, {origin:'','x-jourstory-service-maintenance':'1'})).status,403);
-env.sqlite.prepare('UPDATE retention_state SET last_run=NULL WHERE slot=1').run();
-const privateReq=new Request('https://jourstory.test/api/maintenance-job',{method:'POST',headers:{'x-jourstory-service-maintenance':'1'}});
-const privateRes=await worker.fetch(privateReq,env,{});
-assert.equal(privateRes.status,200);assert.equal((await privateRes.json()).ok,true);
-assert.equal((await ok('/api/maintenance','u1')).last_source,'private-service');
-const deniedRes=await worker.fetch(new Request('https://other.example.test/api/maintenance-job',{method:'POST',headers:{'x-jourstory-service-maintenance':'1'}}),env,{});assert.equal(deniedRes.status,403);
-env.JOURSTORY_PRIVATE_CLEANUP='0';env.JOURSTORY_PUBLIC_CLEANUP='1';
-assert.equal((await worker.fetch(new Request('https://jourstory.test/api/maintenance-job',{method:'POST',headers:{authorization:'Bearer invalid'}}),env,{})).status,403);
-await ok('/api/account','u2','DELETE',{confirm:'DELETE'});assert.equal((await ok('/api/me','u2')).profile,null);assert.equal(env.objects.size,0);assert.equal((await ok('/api/feed','u1')).posts[0].likes,0);
-console.log('Verified identity, unique usernames, per-account ownership, feeds, follows, likes, comments, bookmarks, media, activity, search, blocking, moderation, deletion, age and terms gates, private notices, appeal decisions, avatar removal 24-hour expiry, storage outage retry, old orphan removal, owner-only maintenance, and scheduled handler.');
+const spoof=await handler(new Request('https://jourstory.test/api/feed',{headers:{'oai-authenticated-user-id':'u1'}}),env,null);
+assert.equal(spoof.status,401);
+assert.equal((await request('/api/maintenance-job',null,'POST')).status,403);
+env.CRON_AUTHORIZED=true;await env.pg.query("UPDATE retention_state SET last_run=NULL WHERE slot=1");
+assert.ok((await ok('/api/maintenance-job',null,'POST')).ok);env.CRON_AUTHORIZED=false;
+await ok('/api/account','u2','DELETE',{confirm:'DELETE'});assert.equal((await ok('/api/me','u2')).profile,null);await ok('/api/maintenance','u1','POST');assert.equal(env.objects.size,0);assert.equal((await ok('/api/feed','u1')).posts[0].likes,0);
+console.log('Verified actual PostgreSQL schema and independent backend logic; verified identity, unique usernames, per-account ownership, feeds, follows, likes, comments, bookmarks, media, activity, search, blocking, moderation, deletion, age and terms gates, private notices, appeal decisions, avatar removal 24-hour expiry, storage outage retry, old orphan removal, owner-only maintenance, and scheduled handler.');

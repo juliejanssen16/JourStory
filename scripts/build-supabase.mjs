@@ -1,0 +1,16 @@
+import fs from 'node:fs';
+import {build} from 'esbuild';
+fs.rmSync('dist',{recursive:true,force:true});fs.mkdirSync('dist',{recursive:true});
+for(const f of ['style.css','config.js','favicon.svg'])fs.copyFileSync('web/'+f,'dist/'+f);
+fs.copyFileSync('web/page.html','dist/index.html');
+fs.writeFileSync('dist/client.js',['storage.js','legal-ui.js','auth-ui.js','client.js'].map(x=>fs.readFileSync('web/'+x,'utf8')).join('\n'));
+await build({entryPoints:['web/auth.js'],bundle:true,minify:true,format:'iife',platform:'browser',outfile:'dist/auth.js',target:['es2022'],legalComments:'eof'});
+fs.writeFileSync('dist/.nojekyll','');fs.copyFileSync('CNAME','dist/CNAME');
+// Dashboard-ready single-file version preserves the same tested modules and external npm imports.
+// No project key, owner email, connection string or service secret is bundled.
+const read=x=>fs.readFileSync('supabase/functions/jourstory/'+x,'utf8');
+let api=read('index.ts').replace(/^import \{ handler \}.*\n/m,'').replace(/^import \{ pgAdapter \}.*\n/m,'').replace(/^import \{ storageAdapter \}.*\n/m,'').replace(/^import legal from .*\n/m,'');
+const imports=api.split('\n').slice(0,2).join('\n');api=api.split('\n').slice(2).join('\n');
+const code=[imports,'const legal='+read('legal.json')+';',...['core.js','db-adapter.js','storage-adapter.js'].map(x=>read(x).replace(/\bexport (?=(?:async )?(?:function|const)\b)/g,'')),api].join('\n');
+fs.mkdirSync('dist-edge',{recursive:true});fs.writeFileSync('dist-edge/index.ts',code);
+console.log('Built independently hosted frontend and Supabase Edge Function.');

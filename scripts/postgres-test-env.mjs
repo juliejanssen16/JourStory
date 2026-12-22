@@ -1,0 +1,17 @@
+import {PGlite} from '@electric-sql/pglite';
+import {readFileSync} from 'node:fs';
+import {pgAdapter} from '../supabase/functions/jourstory/db-adapter.js';
+export async function makeEnv(){
+ const pg=new PGlite();
+ await pg.exec("CREATE ROLE anon; CREATE ROLE authenticated;");
+ await pg.exec(readFileSync(new URL('../supabase/migrations/20261222185400_jourstory.sql',import.meta.url),'utf8'));
+ await pg.exec("SET search_path TO jourstory,public");
+ const tx={async unsafe(sql,args){const r=await pg.query(sql,args);const rows=r.rows.map(row=>Object.fromEntries(Object.entries(row).map(([k,v])=>[k,typeof v==='bigint'?Number(v):v])));rows.count=r.affectedRows||0;return rows}};
+ const objects=new Map();
+ return {pg,DB:pgAdapter(tx),OWNER_EMAIL:'owner@example.test',ALLOWED_ORIGINS:['https://jourstory.test'],JOURSTORY_OPEN_REGISTRATION:'1',JOURSTORY_VISITOR_NOTICES:'1',LEGAL:{version:'2026-12-22-supabase-1'},objects,BUCKET:{
+  async put(key,bytes,opts){objects.set(key,{bytes:new Uint8Array(bytes),httpMetadata:opts?.httpMetadata,uploaded:new Date()})},
+  async get(key){const o=objects.get(key);return o?{body:o.bytes,httpMetadata:o.httpMetadata}:null},
+  async delete(keys){for(const k of Array.isArray(keys)?keys:[keys])objects.delete(k)},
+  async list({limit=100,cursor}={}){const keys=[...objects.keys()].sort().filter(k=>!cursor||k>cursor);const slice=keys.slice(0,limit);return {objects:slice.map(key=>({key,uploaded:objects.get(key).uploaded})),truncated:keys.length>limit,cursor:slice.at(-1)}}
+ }};
+}

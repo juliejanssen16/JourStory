@@ -3,9 +3,15 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "bash scripts/build.sh",
-    "validate": "node scripts/validate-artifact.mjs",
-    "dev": "node scripts/preview.mjs",
-    "test": "bash scripts/build.sh && node scripts/test.mjs && node scripts/storage-test.mjs && node scripts/maintenance-auth-test.mjs"
+    "build": "node scripts/build-supabase.mjs",
+    "test": "node scripts/test-postgres.mjs && node scripts/storage-test.mjs && node scripts/build-supabase.mjs",
+    "validate": "node --check dist/client.js && node --check dist/auth.js"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.121.0",
+    "esbuild": "0.28.2"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.4"
   }
 }

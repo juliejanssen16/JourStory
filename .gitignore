@@ -1,2 +1,11 @@
 dist/
 site.tar.gz
+node_modules/
+.env
+.env.*
+!.env.example
+.dev.vars
+.wrangler/
+supabase/.temp/
+supabase/.branches/
+dist-edge/

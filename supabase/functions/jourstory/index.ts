@@ -1,0 +1,60 @@
+import postgres from "npm:postgres@3.4.8";
+import { createClient } from "npm:@supabase/supabase-js@2.121.0";
+import { handler } from "./core.js";
+import { pgAdapter } from "./db-adapter.js";
+import { storageAdapter } from "./storage-adapter.js";
+import legal from "./legal.json" with { type: "json" };
+
+const cfg = (name: string) => Deno.env.get(name) || "";
+const secretKeys=JSON.parse(cfg("SUPABASE_SECRET_KEYS")||"{}");
+const url=cfg("SUPABASE_URL"),key=secretKeys.jourstory_edge,connection=cfg("SUPABASE_DB_URL");
+if (!url || !key || !connection) throw Error("Required backend configuration is unavailable.");
+const service = createClient(url, key, {auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
+const sql = postgres(connection, { max: 1, prepare: false, idle_timeout: 20, connect_timeout: 10,
+  types: { bigint: { to: 20, from: [20], serialize: String, parse: Number } } });
+const origins = (cfg("JOURSTORY_ALLOWED_ORIGINS") || "https://jourstory.nl,https://www.jourstory.nl").split(",").map(s=>s.trim()).filter(Boolean);
+const common = {"cache-control":"private, no-store","x-content-type-options":"nosniff","referrer-policy":"no-referrer","x-robots-tag":"noindex, nofollow"};
+function cors(origin: string) {
+ return {...common, ...(origins.includes(origin)?{"Access-Control-Allow-Origin":origin,"Vary":"Origin","Access-Control-Allow-Headers":"authorization, apikey, content-type, x-jourstory, x-client-info","Access-Control-Allow-Methods":"GET,POST,DELETE,OPTIONS","Access-Control-Max-Age":"600"}:{})};
+}
+function out(origin:string,status:number,value:unknown){return new Response(JSON.stringify(value),{status,headers:{...cors(origin),"Content-Type":"application/json; charset=utf-8"}})}
+// Comparison on digests avoids exposing the secret value through timing or error messages.
+async function secretMatches(value:string,expected:string){if(!value||!expected||value.length>512)return false;const enc=new TextEncoder();const a=new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(value))),b=new Uint8Array(await crypto.subtle.digest("SHA-256",enc.encode(expected)));let mismatch=0;for(let i=0;i<a.length;i++)mismatch|=a[i]^b[i];return mismatch===0;}
+async function identityFor(request:Request){
+ const header=request.headers.get("authorization")||"";
+ if(!header.startsWith("Bearer "))return null;
+ const token=header.slice(7); if(!token||token.length>12000)return null;
+ // Authoritative verification through Supabase Auth; caller-supplied identity headers are never accepted.
+ const {data,error}=await service.auth.getUser(token);
+ if(error||!data?.user)return null;
+ const u=data.user;
+ return {id:u.id,email:u.email||"",emailConfirmed:!!u.email_confirmed_at,token};
+}
+Deno.serve(async(request:Request)=>{
+ const original=new URL(request.url),origin=request.headers.get("origin")||"";
+ const path=original.pathname.replace(/^\/(?:functions\/v1\/)?jourstory(?=\/|$)/,"")||"/";
+ if(request.method==="OPTIONS")return origins.includes(origin)?new Response(null,{status:204,headers:cors(origin)}):out(origin,403,{error:"Origin not allowed."});
+ if(origin&&!origins.includes(origin))return out(origin,403,{error:"Origin not allowed."});
+ const cron = path==="/api/maintenance-job"&&request.method==="POST"&&!origin
+  && await secretMatches(request.headers.get("x-jourstory-cron")||"",cfg("JOURSTORY_CRON_SECRET"));
+ if(path==="/api/maintenance-job"&&!cron)return out(origin,403,{error:"Maintenance authorization required."});
+ const normalized=new URL("https://jourstory.nl"+path+original.search);
+ const req=new Request(normalized,{method:request.method,headers:request.headers,body:request.method==="GET"||request.method==="HEAD"?undefined:request.body});
+ try{
+  const identity=cron?null:await identityFor(request);
+  if(origin&&!origins.includes(origin))return out(origin,403,{error:"Origin not allowed."});
+  if(path==="/api/config"&&request.method==="GET")return out(origin,200,{registrationOpen:cfg("JOURSTORY_OPEN_REGISTRATION")==="1",emailRegistration:cfg("JOURSTORY_EMAIL_REGISTRATION")==="1",googleReady:cfg("JOURSTORY_GOOGLE_READY")==="1"});
+  const result=await sql.begin(async(tx)=>{
+   await tx.unsafe("SET LOCAL search_path TO jourstory, public");
+   const db=pgAdapter(tx),env={DB:db,BUCKET:storageAdapter(service,db),LEGAL:legal,OWNER_EMAIL:cfg("JOURSTORY_OWNER_EMAIL"),ALLOWED_ORIGINS:origins,JOURSTORY_OPEN_REGISTRATION:cfg("JOURSTORY_OPEN_REGISTRATION"),JOURSTORY_VISITOR_NOTICES:cfg("JOURSTORY_VISITOR_NOTICES"),CRON_AUTHORIZED:cron};
+   return await handler(req,env,identity);
+  });
+  // Only after the database transaction has committed, erase the corresponding authentication account.
+  if(path==="/api/account"&&request.method==="DELETE"&&result.ok&&identity){
+   const {error}=await service.auth.admin.deleteUser(identity.id);
+   return out(origin,200,{ok:true,authDeleted:!error,detail:error?"JourStory profile erased; authentication deletion needs a retry through the privacy contact.":undefined});
+  }
+  const headers=new Headers(result.headers);for(const [k,v] of Object.entries(cors(origin)))headers.set(k,v);
+  return new Response(result.body,{status:result.status,headers});
+ }catch(e){console.error("JourStory request failed", e?.code==="23505"?"duplicate":"backend");return out(origin,e?.code==="23505"?409:500,{error:e?.code==="23505"?"That username is already taken.":"Something went wrong. Please try again."})}
+});

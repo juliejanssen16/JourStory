@@ -75,3 +75,5 @@
 .settings-cookie-actions{display:flex;flex-direction:column;gap:7px;flex:0 0 auto}
 .settings-cookie-actions button{white-space:normal;min-height:44px;font-size:.8rem}
 @media(max-width:480px){.settings-item:has(.settings-cookie-actions){align-items:stretch;flex-direction:column}.settings-cookie-actions{display:grid;grid-template-columns:1fr 1fr}.cookie-quick{font-size:.73rem;padding:8px 10px}.mobile-header .icon-btn{width:37px}.mobile-header .brand{gap:7px}}
+
+.auth-google,.auth-submit{width:100%;margin-top:12px}.auth-divider{text-align:center;color:var(--muted);font-size:.83rem;margin:14px 0}.avatar-photo:not([src]){visibility:hidden}
