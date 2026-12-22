@@ -101,7 +101,8 @@ document.addEventListener('error',ev=>{if(ev.target.matches?.('img.avatar-photo'
 document.addEventListener('input',ev=>{if(ev.target.id==='draft'){state.draft=ev.target.value;$('#counter').textContent=state.draft.length+' / 1,800'}if(ev.target.id==='alt')state.alt=ev.target.value});
 document.addEventListener('change',ev=>{if(ev.target.id==='photo-input')photoFile(ev.target.files[0]);else if(ev.target.id==='avatar-file')formMediaFile(ev.target,true);else if(ev.target.id==='story-file')formMediaFile(ev.target,false)});
 document.addEventListener('click',async ev=>{
- const b=ev.target.closest('[data-view],[data-action],[data-person],[data-post],[data-mode],[data-prompt]');if(!b)return;ev.preventDefault();
+ // Feed mode belongs to buttons, not auth forms with a data-mode attribute.
+ const b=ev.target.closest('[data-view],[data-action],[data-person],[data-post],button[data-mode],[data-prompt]');if(!b)return;ev.preventDefault();
  try{
  if(b.dataset.view){if(state.me)go(b.dataset.view);else onboarding();return}if(b.dataset.person){go('person',b.dataset.person);return}if(b.dataset.post){go('post',b.dataset.post);return}if(b.dataset.mode){state.mode=b.dataset.mode;loadView();return}if(b.dataset.prompt){state.draft=b.dataset.prompt;$('#draft').value=state.draft;$('#counter').textContent=state.draft.length+' / 1,800';composerFocus();return}
  const a=b.dataset.action,id=b.dataset.id;if(state.me&&state.termsRequired&&!state.suspension&&!state.privacyPaused&&!['close','delete-account'].includes(a)){legalGate();return}
