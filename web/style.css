@@ -79,3 +79,17 @@
 .auth-google,.auth-submit{width:100%;margin-top:12px}.auth-divider{text-align:center;color:var(--muted);font-size:.83rem;margin:14px 0}.avatar-photo:not([src]){visibility:hidden}
 
 .sharing-check{display:flex;align-items:flex-start;gap:.55rem;margin:.75rem 0;color:var(--muted);font-size:.78rem;line-height:1.45;text-align:left}.sharing-check input{flex:0 0 auto;margin-top:.18rem}.comment-form .sharing-check{grid-column:1/-1}
+
+/* Spacious comments, with full-width input and wrapping touch-friendly reactions. */
+.comment-form{display:grid;grid-template-columns:minmax(0,1fr);align-items:stretch;gap:8px;margin-top:16px;padding:14px;border:1px solid var(--edge);background:var(--soft2);border-radius:14px}
+.comment-compose-label{display:grid;gap:6px;color:var(--ink);font-weight:650;font-size:.88rem;min-width:0}
+.comment-form textarea{display:block;width:100%;min-height:112px;resize:vertical;background:var(--card);font-weight:400;line-height:1.55;font-size:16px}
+.comment-form .comment-counter{text-align:right;margin:0;font-size:.73rem}
+.comment-form .sharing-check{margin:4px 0;grid-column:auto}
+.comment-form .primary{justify-self:end;min-width:110px}
+.comment-reactions{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0 0}
+.comment-react{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:40px;min-height:40px;padding:5px 8px;border:1px solid var(--edge);border-radius:100px;background:var(--card);font-size:1.05rem}
+.comment-react:hover,.comment-react.selected{background:var(--soft);border-color:var(--rose)}
+.comment-react.selected{box-shadow:inset 0 0 0 1px var(--rose)}
+.reaction-count{font-size:.77rem;font-weight:650;color:var(--ink)}
+@media(max-width:650px){.comment-form{padding:10px}.comment-form .primary{justify-self:stretch}.comment-react{min-width:44px;min-height:44px}}
