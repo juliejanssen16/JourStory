@@ -12,7 +12,7 @@ function collabLiveApply(card,post,metric){
  if(slot){if(slot.dataset.collabMarkup!==markup){slot.innerHTML=markup;slot.dataset.collabMarkup=markup}slot.hidden=!value}
 }
 function collabManageButton(post){
- if(post.reel_seconds||!(post.author===state.me?.id||post.collaboration?.id===state.me?.id))return '';
+ if((post.sensitive&&!post.collaboration)||post.reel_seconds||!(post.author===state.me?.id||post.collaboration?.id===state.me?.id))return '';
  return '<button class="secondary" type="button" data-collab-action="open" data-id="'+e(post.id)+'">'+(post.author===state.me.id?'Manage collaboration':'Leave collaboration')+'</button>';
 }
 function collabComposerChoice(){return '<label class="sharing-check"><input type="checkbox" name="collabAfter"> Invite a collaborator after sharing this post (they must approve).</label>'}
@@ -31,6 +31,7 @@ function collabManageMarkup(data,postId,original=null){
  if(item){
   const pending=item.accepted_at==null;
   const remove='<button class="secondary" type="button" data-collab-action="remove" data-id="'+e(postId)+'" data-invite="'+e(item.id)+'">'+(owner?(pending?'Cancel invitation':'Remove collaborator'):(pending?'Decline invitation':'Leave collaboration'))+'</button>';
+  if(!owner&&pending&&data.sensitive)return about+'<p class="notice-box">This post is now marked sensitive. The invitation cannot be accepted while this warning is enabled.</p><div class="dialog-actions">'+remove+'<button class="secondary" data-action="close">Done</button></div>';
   if(!owner&&pending)return about+collabPreview(original)+'<form id="collab-accept-form" data-id="'+e(postId)+'" data-invite="'+e(item.id)+'" data-revision="'+Number(data.revision)+'"><label class="legal-check"><input type="checkbox" name="reviewed" required> I reviewed this exact post and its audience. I agree to have my name associated with it and to show it on my profile only where the original audience allows. I can leave any time.</label><p class="error-text" role="alert"></p><div class="dialog-actions">'+remove+'<button type="submit" class="primary">Accept collaboration</button></div></form>';
   return about+'<p class="notice-box">'+(pending?'Waiting for @'+e(item.handle)+' to accept. This private invitation expires in seven days.':'Collaboration accepted with @'+e(item.handle)+'.')+'</p><div class="dialog-actions">'+remove+'<button class="secondary" data-action="close">Done</button></div>';
  }
@@ -44,7 +45,7 @@ async function collabOpen(id){
  if(!id){const d=await api('/collab-posts');if(current())dialog('Collab requests',collabListMarkup(d.items));return}
  const d=await api('/collab-posts/'+encodeURIComponent(id));if(!current())return;
  let original=null;
- if(!d.own&&d.item&&!d.item.accepted_at){original=(await api('/post/'+encodeURIComponent(id))).post;if(!current())return;if(Number(original?.revision)!==Number(d.revision))throw Error('The original post changed. Open the request again.');if(d.hasVoice&&(!original.voice||typeof voicePlayer!=='function'))throw Error('The original voice note is unavailable. Refresh before reviewing this invitation.');if(!original.body&&!original.has_image&&!original.gif_id&&!original.poll&&!original.voice)throw Error('The original content is unavailable. Refresh before reviewing this invitation.')}
+ if(!d.own&&d.item&&!d.item.accepted_at&&!d.sensitive){original=(await api('/post/'+encodeURIComponent(id))).post;if(!current())return;if(Number(original?.revision)!==Number(d.revision))throw Error('The original post changed. Open the request again.');if(d.hasVoice&&(!original.voice||typeof voicePlayer!=='function'))throw Error('The original voice note is unavailable. Refresh before reviewing this invitation.');if(!original.body&&!original.has_image&&!original.gif_id&&!original.poll&&!original.voice)throw Error('The original content is unavailable. Refresh before reviewing this invitation.')}
  dialog(d.own?'Manage collaboration':'Review collaboration',collabManageMarkup(d,id,original));
 }
 async function collabAfter(message){collabRequest++;dismiss();toast(message);await loadView({quiet:true});if(typeof refreshActivityBadge==='function')void refreshActivityBadge()}

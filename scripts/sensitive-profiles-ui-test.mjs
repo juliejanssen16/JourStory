@@ -1,0 +1,21 @@
+import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
+const js=fs.readFileSync('web/client.js','utf8'),auth=fs.readFileSync('web/auth.js','utf8'),css=fs.readFileSync('web/style.css','utf8');
+const state={me:{id:'viewer',sensitive_profile:false},view:'person',person:'profile',seq:1,posts:[]},u={id:'profile',handle:'friend',sensitive_profile:true,sensitiveRevealed:false,bio:'NEVER_SHOW',has_banner:true,has_avatar:true};
+let stops=0;const main={innerHTML:''};const ctx=vm.createContext({state,e:x=>String(x??''),u,main,statusStop:()=>stops++,followButton:()=>'<button>Follow</button>'});
+vm.runInContext(js.slice(js.indexOf('function sensitiveProfileToggle('),js.indexOf('function savedView(')),ctx);
+assert.match(ctx.sensitiveProfileToggle(),/aria-checked="false"/);state.me.sensitive_profile=true;assert.match(ctx.sensitiveProfileToggle(),/aria-checked="true"/);
+ctx.personView({profile:u,posts:[{body:'NEVER_LOAD'}]});assert.match(main.innerHTML,/Reveal profile/);assert.doesNotMatch(main.innerHTML,/NEVER_SHOW|NEVER_LOAD|data-private-media/);assert.equal(stops,1);
+assert.match(js,/sensitive-profile-setting/);assert.match(js,/await api\('\/person\/'\+encodeURIComponent\(id\)\+'\?reveal=sensitive'\)/);assert.match(js,/settingsView\(blocks\).*sensitiveProfileToggle\(\)/);
+assert.match(js,/story-sensitive-reveal/);assert.match(js,/api\('\/stories\?reveal='\+encodeURIComponent\(id\)\)/);assert.match(auth,/reveal=sensitive/);assert.match(css,/sensitive-profile-switch/);
+console.log('Verified profile switch state, complete covered profile markup before reveal, exact authenticated reveal calls and story warning integration.');
+const button={disabled:false},apiCalls=[],viewCalls=[];
+state.me.sensitive_profile=false;state.me.id='viewer';state.protectedEnrollment=false;
+Object.assign(ctx,{confirm:()=>true,JSAuth:{clearMedia(){}},toast(){},loadView:async()=>viewCalls.push('load'),refreshStories:async()=>{},api:async(path,method,payload)=>{apiCalls.push({path,method,payload});if(path.startsWith('/preferences/'))return {sensitive_profile:payload.active};if(path.includes('?reveal=sensitive'))return {profile:{...u,sensitiveRevealed:true},posts:[]};throw Error(path)},button});
+const action=js.slice(js.indexOf(" if(a==='sensitive-profile-setting')"),js.indexOf(" if(a==='sensitive-reveal'||a==='sensitive-hide')"));
+vm.runInContext('async function act(a,b,id){'+action+'}',ctx);
+await ctx.act('sensitive-profile-setting',button);assert.equal(state.me.sensitive_profile,true);assert.equal(apiCalls[0].payload.active,true);
+await ctx.act('sensitive-profile-setting',button);assert.equal(state.me.sensitive_profile,false);assert.equal(apiCalls[1].payload.active,false);
+// The render receives the fresh authorized result only after the explicit click.
+ctx.personView=d=>viewCalls.push(d);await ctx.act('sensitive-profile-reveal',button,'profile');assert.match(apiCalls.at(-1).path,/\/person\/profile\?reveal=sensitive/);assert.equal(viewCalls.at(-1).profile.sensitiveRevealed,true);
+await ctx.act('sensitive-profile-hide',button);assert.equal(viewCalls.at(-1),'load');
+console.log('Verified actual settings toggle, persistent response, deliberate reveal request and hide/refresh action.');

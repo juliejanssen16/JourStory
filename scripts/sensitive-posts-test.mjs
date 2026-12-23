@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import {handler} from '../supabase/functions/jourstory/core.js';
+import {makeEnv} from './postgres-test-env.mjs';
+const env=await makeEnv(),policy={version:'2026-12-22-safety-5',ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,privacyReviewed:true};
+const req=async(path,actor,method='GET',d)=>{const r=await handler(new Request('https://jourstory.test'+path,{method,headers:method==='GET'?{}:{'content-type':'application/json','x-jourstory':'1','origin':'https://jourstory.test'},body:method==='GET'?undefined:JSON.stringify(d)}),env,actor?{id:actor,email:actor==='a'?'owner@example.test':actor+'@example.test',emailConfirmed:true}:null);return {status:r.status,data:await r.json()}};
+const ok=async(...args)=>{const r=await req(...args);assert.ok(r.status<300,JSON.stringify(r));return r.data};
+const make=async a=>(await ok('/api/profile',a,'POST',{handle:'sensitive_'+a,display_name:'Test '+a,...policy})).profile;
+try{
+ const a=await make('a'),b=await make('b'),c=await make('c');
+ async function follow(x,y,p,q){const code=(await ok('/api/connection-code',y,'POST',{action:'generate'})).code;await ok('/api/follow/'+q.id,x,'POST',{active:true,code});await ok('/api/connection/'+p.id,y,'POST',{action:'approve'});}
+ await follow('b','a',b,a);await follow('a','b',a,b);
+ await env.pg.query("UPDATE signup_control SET mode='invite',controller_reviewed_at=1,controller_review_version=policy_version,safety_checked_at=$1 WHERE slot=1",[Date.now()]);
+ const d={text:'Fictional upsetting scene #maskedtopic',audience:'followers',audienceConfirmed:true,privacyReviewed:true};
+ assert.equal((await req('/api/posts','a','POST',{...d,sensitive:'true'})).status,400);
+ const p=await ok('/api/posts','a','POST',{...d,sensitive:true});
+ const plain=await ok('/api/posts','a','POST',{...d,text:'Ordinary update #plain'});
+ const covered=(await ok('/api/post/'+p.id,'b')).post;assert.equal(covered.sensitive,true);assert.equal(covered.sensitiveRevealed,false);assert.doesNotMatch(JSON.stringify(covered),/Fictional upsetting scene|maskedtopic/);
+ const revealed=(await ok('/api/post/'+p.id+'?reveal=sensitive','b')).post;assert.equal(revealed.sensitiveRevealed,true);assert.equal(revealed.body,d.text);assert.equal((await req('/api/post/'+p.id+'?reveal=sensitive','c')).status,404);
+ assert.equal((await ok('/api/post/'+plain.id,'b')).post.sensitive,false);
+ assert.equal((await req('/api/post/'+p.id,'c')).status,404);
+ assert.equal((await req('/api/post/'+p.id,null)).status,401);
+ assert.ok((await ok('/api/feed?mode=all','b')).posts.find(x=>x.id===p.id).sensitive);
+ assert.ok((await ok('/api/person/'+a.id,'b')).posts.find(x=>x.id===p.id).sensitive);
+ assert.equal((await ok('/api/topics?tag=maskedtopic','b')).posts.length,0);
+ assert.equal((await ok('/api/explore?q=upsetting','b')).posts.length,0);
+ assert.equal((await req('/api/post/'+p.id+'/quote-repost','b','POST',{text:'A quote',revision:1,privacyReviewed:true,audienceReviewed:true})).status,404);
+ assert.equal((await req('/api/collab-posts/'+p.id,'a')).status,404);
+ await ok('/api/dm/owner','a','POST',{enabled:true,reviewed:true,monitor:true,knownAdults:true});
+ for(const person of ['a','b'])await ok('/api/dm/preference',person,'POST',{enabled:true,reviewed:true});
+ await ok('/api/dm/'+b.id,'a','POST',{text:'',sharePost:p.id,shareReviewed:true,privacyReviewed:true});
+ const shared=(await ok('/api/dm/'+a.id,'b')).messages.find(x=>x.sharedPost?.id===p.id);
+ assert.equal(shared.sharedPost.caption,'Sensitive content · open original to reveal');
+ assert.doesNotMatch(JSON.stringify(shared),/Fictional upsetting scene/);
+ await ok('/api/post/'+p.id+'/like','b','POST',{active:true,revision:1});
+ assert.equal((await req('/api/post/'+p.id+'/edit','a','POST',{text:'Edited fictional scene',revision:1,privacyReviewed:true,confirmEdit:true})).status,409);
+ await ok('/api/post/'+p.id+'/edit','a','POST',{text:'Edited fictional scene',revision:1,privacyReviewed:true,confirmEdit:true,sensitiveReviewed:true});
+ assert.equal((await ok('/api/post/'+p.id,'b')).post.sensitive,true);
+ assert.equal((await ok('/api/edit-reviews','b')).items.find(x=>x.post===p.id).sensitive,true);
+ const g=await ok('/api/posts','a','POST',{...d,audience:'global',sensitive:true});
+ await ok('/api/teen-safe/profile','a','POST',{requested:true});
+ assert.equal((await req('/api/teen-safe/posts','a','POST',{id:g.id,requested:true})).status,409);
+ assert.ok(!(await ok('/api/teen-safe/posts','a')).posts.some(x=>x.id===g.id));
+ await assert.rejects(env.pg.query("INSERT INTO protected_safe_posts(post,revision,snapshot,status) VALUES($1,1,$2,'approved')",[g.id,d.text]),/Sensitive posts cannot/);
+ assert.equal((await ok('/api/topics?q=masked','b')).topics.length,0);
+ const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZsAAAAASUVORK5CYII=';
+ const photo=await ok('/api/posts','a','POST',{...d,sensitive:true,photos:[{photo:png,alt:'First example photo'},{photo:png,alt:'Second example photo'}]});
+ const hiddenPhoto=(await ok('/api/post/'+photo.id,'b')).post;assert.equal(hiddenPhoto.has_image,0);assert.equal(hiddenPhoto.alt,'');assert.equal(hiddenPhoto.photos,null);
+ const shownPhoto=(await ok('/api/post/'+photo.id+'?reveal=sensitive','b')).post;assert.equal(shownPhoto.has_image,1);assert.equal(shownPhoto.photos.length,2);
+ 
+ console.log('Sensitive post flag, defaults, audience, edit persistence, DM warning instead of caption, no quote/collab/search leakage, teen review API and DB guard verified.');
+}finally{await env.pg.close()}

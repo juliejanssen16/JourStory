@@ -5,10 +5,10 @@ function quoteRepostMarkup(p){
  return '<div class="quote-repost-preview"><span class="quote-repost-label">❝ Quoted original · @'+e(q.handle)+'</span>'+(q.preview?'<p>'+e(q.preview)+(q.truncated?'…':'')+'</p>':'<p class="fineprint">This original includes shared media or another interactive item.</p>')+'<button type="button" class="secondary" data-post="'+e(q.id)+'">View original post ↗</button></div>';
 }
 function quoteRepostButton(p){
- return p&&!p.quote&&!p.reel_seconds&&p.author!==state.me?.id?'<button type="button" class="quote-repost-button" data-quote-repost="'+e(p.id)+'" aria-label="Quote repost" title="Quote repost">↻ <span>Quote</span></button>':'';
+ return p&&!p.sensitive&&!p.quote&&!p.reel_seconds&&p.author!==state.me?.id?'<button type="button" class="quote-repost-button" data-quote-repost="'+e(p.id)+'" aria-label="Quote repost" title="Quote repost">↻ <span>Quote</span></button>':'';
 }
 function quoteRepostComposer(p){
- if(!p||p.quote||p.reel_seconds||p.author===state.me?.id)return;
+ if(!p||p.sensitive||p.quote||p.reel_seconds||p.author===state.me?.id)return;
  dialog('Quote repost','<form id="quote-repost-form" data-id="'+e(p.id)+'" data-revision="'+Number(p.revision||1)+'"><p class="fineprint">Your commentary will appear on your profile and followers’ feeds, but only to people who can still see the exact original post. If its author edits, hides or removes the post, your quote will be removed. You cannot widen its audience.</p><div class="quote-repost-preview"><span class="quote-repost-label">Original by @'+e(p.handle)+'</span>'+(p.body?'<p>'+e([...p.body].slice(0,280).join(''))+([...p.body].length>280?'…':'')+'</p>':'<p>Open the original post to review the media before sharing.</p>')+'</div><label class="field">Your commentary<textarea name="text" rows="4" maxlength="1800" required placeholder="Add your own thoughts…"></textarea></label>'+privacySharingCheck()+'<label class="legal-check"><input type="checkbox" name="audienceReviewed" required> I understand that only eligible followers who can still see the original post will see this quote.</label><p class="error-text" role="alert"></p><div class="dialog-actions"><button type="button" class="secondary" data-action="close">Cancel</button><button type="submit" class="primary">Share quote repost</button></div></form>');
 }
 document.addEventListener('click',ev=>{

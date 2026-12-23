@@ -26,6 +26,7 @@ try{
  await denied(c,'/api/teen/profile');await denied('adult','/api/teen/profile');await denied('owner','/api/teen/feed');
  for(const path of ['/api/profile','/api/dm/'+adult.id,'/api/groups','/api/art/import','/api/voice/owner','/api/post/abc','/api/spotify/status','/api/push/test'])await denied(a,path,'POST',{...terms});
  for(const path of ['/api/feed','/api/explore','/api/messages','/api/dm/'+adult.id,'/api/groups','/api/notifications','/media/avatar/'+adult.id])await denied(a,path);
+ for(const path of ['/api/stories','/api/status-bubble','/api/post/00000000-0000-0000-0000-000000000001/comments','/api/preferences/sensitive-profile'])await denied(a,path,'POST',{text:'Fixture',sensitive:true,active:true,privacyReviewed:true});
  await ok(a,'/api/teen/profile','POST',{display_name:'Rose',bio:'I like books',avatar:'rose'});
  const code=(await ok(a,'/api/teen/connections','POST',{action:'generate'})).code;
  await denied('adult','/api/teen/connections','POST',{action:'request',code});
@@ -68,6 +69,23 @@ try{
  await denied('adult','/api/moderation/teen-safe','POST',{id:'safe-test',revision:1,action:'approve'});
  await ok('owner','/api/moderation/teen-safe','POST',{id:'safe-test',revision:1,action:'approve'});
  assert.deepEqual((await ok(a,'/api/teen/safe-posts')).posts,[{text:'A lovely book'}]);
+ await env.pg.query("UPDATE posts SET sensitive=true WHERE id='safe-test'");
+ assert.deepEqual((await ok(a,'/api/teen/safe-posts')).posts,[]);
+ await denied('owner','/api/moderation/teen-safe','POST',{id:'safe-test',revision:1,action:'approve'});
+ await env.pg.query("UPDATE posts SET sensitive=false WHERE id='safe-test'");
+ await ok('adult','/api/preferences/sensitive-profile','POST',{active:true});
+ assert.deepEqual((await ok(a,'/api/teen/safe-posts')).posts,[]);
+ await denied(a,'/api/preferences/sensitive-profile','POST',{active:true});
+ await denied('adult','/api/teen-safe/profile','POST',{requested:true});
+ await denied('owner','/api/moderation/teen-safe','POST',{id:'safe-test',revision:1,action:'approve'});
+ await ok('adult','/api/preferences/sensitive-profile','POST',{active:false});
+ assert.deepEqual((await ok(a,'/api/teen/safe-posts')).posts,[]);
+ await ok('adult','/api/teen-safe/profile','POST',{requested:true});
+ await ok('adult','/api/teen-safe/posts','POST',{id:'safe-test',requested:true});
+ await ok('owner','/api/moderation/teen-safe','POST',{id:'safe-test',revision:1,action:'approve'});
+ assert.deepEqual((await ok(a,'/api/teen/safe-posts')).posts,[{text:'A lovely book'}]);
+
+
  await env.pg.query("UPDATE posts SET body='Changed' WHERE id='safe-test'");
  assert.deepEqual((await ok(a,'/api/teen/safe-posts')).posts,[]);
  await denied('owner','/api/moderation/teen-safe','POST',{id:'safe-test',revision:1,action:'approve'});

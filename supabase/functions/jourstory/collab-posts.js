@@ -28,9 +28,9 @@ export async function collabRoute(request,env,me,{body,lockPair,limited}){
  const postId=match[1];
  // Every detail/decision is restricted to the original owner or the exact
  // current invitation's recipient. Hidden/expired/revoked content fails closed.
- const post=await collabFirst(db,'SELECT id,author,revision,audience,hidden FROM posts WHERE id=?',postId);
+ const post=await collabFirst(db,'SELECT p.id,p.author,p.revision,p.audience,p.hidden,(p.sensitive OR EXISTS(SELECT 1 FROM profiles u WHERE u.id=p.author AND u.sensitive_profile)) AS sensitive FROM posts p WHERE p.id=?',postId);
  let record=await collabFirst(db,'SELECT * FROM post_collaborations WHERE post=?',postId);
- if(!post||(post.author!==id&&record?.collaborator!==id))return collabErr('Collaboration unavailable.',404);
+ if(!post||(post.sensitive&&!record)||(post.author!==id&&record?.collaborator!==id))return collabErr('Collaboration unavailable.',404);
  if(method==='GET'){
   if(env.JOURSTORY_COMMUNITY_PAUSED||!await collabFirst(db,'SELECT 1 WHERE collab_open()'))return collabErr('Collaborations are available in the private beta.',403);
   if(!await collabFirst(db,'SELECT 1 WHERE post_visible(?,?)',id,postId))return collabErr('Collaboration unavailable.',404);
@@ -39,7 +39,7 @@ export async function collabRoute(request,env,me,{body,lockPair,limited}){
   const item=active?await collabFirst(db,`SELECT c.id,c.post,c.creator,c.collaborator,c.revision,c.created,c.expires,c.accepted_at,p.handle,p.display_name,p.color,profile_verified(p.id) AS verified FROM post_collaborations c JOIN profiles p ON p.id=CASE WHEN c.creator=? THEN c.collaborator ELSE c.creator END WHERE c.id=? AND (c.creator=? OR c.collaborator=?) AND collab_eligible(c.post,c.creator,c.collaborator,c.revision)`,id,record.id,id,id):null;
   if(!own&&!item)return collabErr('Collaboration unavailable.',404);
   const audio=await collabFirst(db,'SELECT collab_voice_attached(?) AS present',postId);
-  return collabJson({own,revision:post.revision,audience:post.audience,hasVoice:!!audio?.present,item,candidates:own&&!active?await collabCandidates(db,post,id):[]});
+  return collabJson({own,revision:post.revision,audience:post.audience,sensitive:!!post.sensitive,hasVoice:!!audio?.present,item,candidates:own&&!active&&!post.sensitive?await collabCandidates(db,post,id):[]});
  }
  if(method!=='POST')return collabErr('Not found.',404);
  const d=await body(request),action=d.action;
@@ -54,8 +54,8 @@ export async function collabRoute(request,env,me,{body,lockPair,limited}){
  }
  // Lock original post and then the relationship row. Edits/audience changes
  // and moderation detach consent atomically in their DB triggers.
- const locked=await collabFirst(db,'SELECT id,author,revision,audience,hidden FROM posts WHERE id=? FOR UPDATE',postId);
- if(!locked)return collabErr('Collaboration unavailable.',404);
+ const locked=await collabFirst(db,'SELECT p.id,p.author,p.revision,p.audience,p.hidden,(p.sensitive OR EXISTS(SELECT 1 FROM profiles u WHERE u.id=p.author AND u.sensitive_profile)) AS sensitive FROM posts p WHERE p.id=? FOR UPDATE',postId);
+ if(!locked||(locked.sensitive&&action!=='remove'))return collabErr('Sensitive posts cannot start or accept a collaboration.',404);
  record=await collabFirst(db,'SELECT * FROM post_collaborations WHERE post=? FOR UPDATE',postId);
  if(action==='remove'){
   if(!record||record.id!==d.inviteId||![record.creator,record.collaborator].includes(id))return collabErr('This invitation changed or is unavailable.',409);

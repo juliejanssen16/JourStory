@@ -32,6 +32,7 @@ export async function updatePostText(env,post,profile,d){
  if(post.author!==id||post.hidden!==0&&Number(post.hidden)!==0)return peError('Only the author can edit a visible post.',403);
  if(!postRevisionMatches(post,d?.revision))return peError('This post has changed. Refresh it before editing.',409);
  if(d.confirmEdit!==true||d.privacyReviewed!==true)return peError('Review the edit and interaction approval notice.');
+ if((post.sensitive||profile.sensitive_profile)&&d.sensitiveReviewed!==true)return peError('Reveal the sensitive post in the current app before editing.',409);
  if(typeof d.text!=='string'||d.text.trim().length>1800||(!d.text.trim()&&!post.image_key&&!post.gif_id&&!await voiceHas(db,'post',post.id)))return peError('Write up to 1,800 characters or keep the existing photo/GIF.');
  const text=d.text.trim();if(text===post.body)return peJson({ok:true,unchanged:true,revision:rev});
  if(await peFirst(db,"SELECT 1 FROM reports WHERE target_type='post' AND target_id=? AND status='open' LIMIT 1",post.id))return peError('This post is under moderation review. It cannot be edited right now.',409);
@@ -79,7 +80,7 @@ async function peCommentThreadStatus(db,cid){
 export async function postEditReviewsRoute(request,env,profile){
  const db=env.DB,id=profile.id,t=Date.now(),path=new URL(request.url).pathname;
  if(path==='/api/edit-reviews'&&request.method==='GET'){
-  const items=await peRows(db,`SELECT r.id,r.post,r.kind,r.comment_id,r.emoji,r.source_revision,r.target_revision,r.created,r.expires,CASE WHEN post_visible(?,p.id) THEN p.author ELSE NULL END AS author,p.revision,CASE WHEN post_visible(?,p.id) THEN p.edited_at ELSE NULL END AS edited_at,
+  const items=await peRows(db,`SELECT r.id,r.post,r.kind,r.comment_id,r.emoji,r.source_revision,r.target_revision,r.created,r.expires,(p.sensitive OR u.sensitive_profile) AS sensitive,CASE WHEN post_visible(?,p.id) THEN p.author ELSE NULL END AS author,p.revision,CASE WHEN post_visible(?,p.id) THEN p.edited_at ELSE NULL END AS edited_at,
    CASE WHEN post_visible(?,p.id) THEN s.body ELSE NULL END AS before_text,
    CASE WHEN post_visible(?,p.id) THEN p.body ELSE NULL END AS after_text,
    CASE WHEN post_visible(?,p.id) THEN u.handle ELSE NULL END AS author_handle,

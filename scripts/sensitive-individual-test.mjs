@@ -1,0 +1,65 @@
+import assert from 'node:assert/strict';import {handler} from '../supabase/functions/jourstory/core.js';import {makeEnv} from './postgres-test-env.mjs';
+const env=await makeEnv(),policy={version:'2026-12-22-safety-5',ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,privacyReviewed:true};
+const req=async(path,actor,method='GET',d)=>{const r=await handler(new Request('https://jourstory.test'+path,{method,headers:method==='GET'?{}:{'content-type':'application/json','x-jourstory':'1','origin':'https://jourstory.test'},body:method==='GET'?undefined:JSON.stringify(d)}),env,actor?{id:actor,email:actor==='a'?'owner@example.test':actor+'@example.test',emailConfirmed:true}:null);return {status:r.status,data:r.headers.get('content-type')?.includes('application/json')?await r.json():null}};
+const ok=async(...args)=>{const r=await req(...args);assert.ok(r.status<300,JSON.stringify(r));return r.data};
+const make=async a=>(await ok('/api/profile',a,'POST',{handle:'individual_'+a,display_name:'Fixture '+a,...policy})).profile;
+try{
+ const a=await make('a'),b=await make('b'),c=await make('c');
+ async function follow(x,y,p,q){const code=(await ok('/api/connection-code',y,'POST',{action:'generate'})).code;await ok('/api/follow/'+q.id,x,'POST',{active:true,code});await ok('/api/connection/'+p.id,y,'POST',{action:'approve'});}
+ await follow('b','a',b,a);await follow('a','b',a,b);
+ await env.pg.query("UPDATE signup_control SET mode='invite',controller_reviewed_at=1,controller_review_version=policy_version,safety_checked_at=$1 WHERE slot=1",[Date.now()]);
+ const p=await ok('/api/posts','a','POST',{text:'A normal post',privacyReviewed:true});
+ const path='/api/post/'+p.id+'/comments';
+ const add=(actor,data)=>ok(path,actor,'POST',{revision:1,privacyReviewed:true,...data});
+ assert.equal((await req(path,'a','POST',{text:'test',revision:1,privacyReviewed:true,sensitive:'yes'})).status,400);
+ const one=await add('a',{text:'Covered parent',sensitive:true}),two=await add('b',{text:'Ordinary reply',parentId:one.id}),three=await add('a',{text:'Covered reply',parentId:two.id,sensitive:true}),four=await add('b',{text:'Normal parent'});
+ const d=(await ok(path,'b')).comments;
+ assert.equal(d.find(x=>x.id===one.id).body,'');assert.equal(d.find(x=>x.id===one.id).sensitive,true);
+ assert.equal(d.find(x=>x.id===two.id).body,'Ordinary reply');assert.equal(d.find(x=>x.id===two.id).sensitive,false);
+ assert.equal(d.find(x=>x.id===three.id).body,'');assert.equal(d.find(x=>x.id===three.id).parent_id,two.id);
+ assert.equal(d.find(x=>x.id===four.id).body,'Normal parent');
+ const revealed=(await ok(path+'?reveal='+one.id,'b')).comments;
+ assert.equal(revealed.find(x=>x.id===one.id).body,'Covered parent');assert.equal(revealed.find(x=>x.id===three.id).body,'');
+ const both=(await ok(path+'?reveal='+one.id+','+three.id,'b')).comments;
+ assert.equal(both.find(x=>x.id===three.id).body,'Covered reply');
+ assert.equal((await req(path+'?reveal='+one.id,'c')).status,404);
+ assert.equal((await req(path+'?reveal=bad','b')).status,400);
+ const gif=await add('a',{gifId:'heart',sensitive:true});assert.equal((await ok(path,'b')).comments.find(x=>x.id===gif.id).gif_id,null);
+ assert.equal((await ok(path+'?reveal='+gif.id,'b')).comments.find(x=>x.id===gif.id).gif_id,'heart');
+
+ const status={text:'Sensitive status text',emoji:'☕',duration:'24h',shareWithFollowers:true,privacyReviewed:true};
+ assert.equal((await req('/api/status-bubble','a','POST',{...status,sensitive:'true'})).status,400);
+ const first=(await ok('/api/status-bubble','a','POST',{...status,sensitive:true})).status;
+ assert.equal(first.sensitive,true);assert.equal(first.body,status.text);
+ const statusPath='/api/status-bubble/'+a.id;
+ assert.equal((await ok(statusPath,'b')).status.body,'');assert.equal((await ok(statusPath,'b')).status.emoji,'');
+ assert.equal((await ok(statusPath+'?reveal='+first.id,'b')).status.body,status.text);
+ assert.equal((await req(statusPath+'?reveal='+first.id,'c')).status,404);
+ assert.equal((await ok('/api/person/'+a.id,'b')).statusBubble.body,'');
+ const next=(await ok('/api/status-bubble','a','POST',{...status,text:'New private status',sensitive:true})).status;
+ assert.notEqual(next.id,first.id);assert.equal((await ok(statusPath+'?reveal='+first.id,'b')).status.body,'');
+ assert.equal((await ok(statusPath+'?reveal='+next.id,'b')).status.body,'New private status');
+ const story=await ok('/api/stories','a','POST',{text:'Individual story',sensitive:true,privacyReviewed:true});
+ const plainStory=await ok('/api/stories','a','POST',{text:'Normal story',privacyReviewed:true});
+ assert.equal((await req('/api/stories','a','POST',{text:'test',sensitive:'yes',privacyReviewed:true})).status,400);
+ let stories=(await ok('/api/stories','b')).stories;assert.equal(stories.find(x=>x.id===story.id).body,'');assert.equal(stories.find(x=>x.id===plainStory.id).body,'Normal story');
+ assert.equal((await ok('/api/stories?reveal='+story.id,'b')).stories.find(x=>x.id===story.id).body,'Individual story');
+ await ok('/api/story/'+story.id+'/highlight','a','POST',{confirm:true});assert.equal((await ok('/api/stories','b')).stories.find(x=>x.id===story.id).sensitive,true);
+ assert.equal((await ok('/api/stories?reveal='+story.id,'c')).stories.some(x=>x.id===story.id),false);
+ const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZsAAAAASUVORK5CYII=';
+ const photo=await ok('/api/stories','a','POST',{photo:png,alt:'Fictional photo alt',sensitive:true,privacyReviewed:true});
+ const masked=(await ok('/api/stories','b')).stories.find(x=>x.id===photo.id);assert.equal(masked.has_image,false);assert.equal(masked.alt,'');
+ const photoRevealed=(await ok('/api/stories?reveal='+photo.id,'b')).stories.find(x=>x.id===photo.id);assert.equal(photoRevealed.has_image,true);assert.equal(photoRevealed.alt,'Fictional photo alt');
+
+ await ok('/api/preferences/sensitive-profile','a','POST',{active:true});
+ const inherited=await add('a',{text:'Warning inherited from profile'});
+ assert.equal((await ok(path,'b')).comments.find(x=>x.id===inherited.id).sensitive,true);
+ assert.equal((await ok('/api/stories','b')).stories.find(x=>x.id===plainStory.id).sensitive,true);
+ await ok('/api/preferences/sensitive-profile','a','POST',{active:false});
+ assert.equal((await ok(path,'b')).comments.find(x=>x.id===inherited.id).sensitive,false);
+ assert.equal((await ok(path,'b')).comments.find(x=>x.id===one.id).sensitive,true);
+ stories=(await ok('/api/stories','b')).stories;assert.equal(stories.find(x=>x.id===plainStory.id).sensitive,false);assert.equal(stories.find(x=>x.id===story.id).sensitive,true);
+ const exp=await ok('/api/export','a');
+ assert.equal(exp.comments.find(x=>x.id===one.id).sensitive,true);assert.equal(exp.stories.find(x=>x.id===story.id).sensitive,true);assert.equal(exp.statusBubble.sensitive,true);
+ console.log('Individual comment/reply/status/story flags, independent reveals, strict booleans, original audience, exact status revision, inherited warning, persistent individual flags after profile toggle and export verified.');
+}finally{await env.pg.close()}

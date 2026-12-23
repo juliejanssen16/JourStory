@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict';import {handler} from '../supabase/functions/jourstory/core.js';import {makeEnv} from './postgres-test-env.mjs';
+const env=await makeEnv(),policy={version:'2026-12-22-safety-5',ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,privacyReviewed:true};
+const req=async(path,actor,method='GET',d)=>{const r=await handler(new Request('https://jourstory.test'+path,{method,headers:method==='GET'?{}:{'content-type':'application/json','x-jourstory':'1','origin':'https://jourstory.test'},body:method==='GET'?undefined:JSON.stringify(d)}),env,actor?{id:actor,email:actor==='a'?'owner@example.test':actor+'@example.test',emailConfirmed:true}:null);return {status:r.status,data:r.headers.get('content-type')?.includes('application/json')?await r.json():null}};
+const ok=async(...args)=>{const r=await req(...args);assert.ok(r.status<300,JSON.stringify(r));return r.data};
+const make=async a=>(await ok('/api/profile',a,'POST',{handle:'profile_'+a,display_name:'Fixture '+a,bio:'BIO_PRIVATE_'+a,...policy})).profile;
+try{
+ const a=await make('a'),b=await make('b'),c=await make('c');
+ async function follow(x,y,p,q){const code=(await ok('/api/connection-code',y,'POST',{action:'generate'})).code;await ok('/api/follow/'+q.id,x,'POST',{active:true,code});await ok('/api/connection/'+p.id,y,'POST',{action:'approve'});}
+ await follow('b','a',b,a);await follow('a','b',a,b);
+ await env.pg.query("UPDATE signup_control SET mode='invite',controller_reviewed_at=1,controller_review_version=policy_version,safety_checked_at=$1 WHERE slot=1",[Date.now()]);
+ await ok('/api/discoverability','a','POST',{active:true,informed:true});
+ const plain=await ok('/api/posts','a','POST',{text:'Normal #profiletopic',privacyReviewed:true,audience:'followers',audienceConfirmed:true});
+ const flagged=await ok('/api/posts','a','POST',{text:'Flagged individually',sensitive:true,privacyReviewed:true,audience:'followers',audienceConfirmed:true});
+ const safe=await ok('/api/posts','a','POST',{text:'A nice book',privacyReviewed:true,audience:'global',audienceConfirmed:true});
+ const story=await ok('/api/stories','a','POST',{text:'Original story',privacyReviewed:true});
+ const story2=await ok('/api/stories','a','POST',{text:'Second story',privacyReviewed:true});
+ await ok('/api/teen-safe/profile','a','POST',{requested:true});await ok('/api/teen-safe/posts','a','POST',{id:safe.id,requested:true});await ok('/api/moderation/teen-safe','a','POST',{id:safe.id,revision:1,action:'approve'});
+ const pix=new Uint8Array([0xff,0xd8,0xff,0xd9]);await env.BUCKET.put('avatar-fixture',pix,{httpMetadata:{contentType:'image/jpeg'}});await env.BUCKET.put('banner-fixture',pix,{httpMetadata:{contentType:'image/jpeg'}});
+ await env.pg.query("UPDATE profiles SET avatar_key='avatar-fixture',banner_key='banner-fixture',banner_alt='BANNER_PRIVATE' WHERE id=$1",[a.id]);
+ assert.equal((await ok('/api/me','a')).profile.sensitive_profile,false);
+ const quote=await ok('/api/post/'+plain.id+'/quote-repost','b','POST',{text:'A normal quote',revision:1,privacyReviewed:true,audienceReviewed:true});
+ await ok('/api/dm/owner','a','POST',{enabled:true,reviewed:true,monitor:true,knownAdults:true});
+ await ok('/api/dm/preference','a','POST',{enabled:true,reviewed:true});await ok('/api/dm/preference','b','POST',{enabled:true,reviewed:true});
+ await ok('/api/dm/'+b.id,'a','POST',{text:'',sharePost:plain.id,shareReviewed:true,privacyReviewed:true});
+ const priorDM=await ok('/api/dm/'+a.id,'b');assert.equal(priorDM.messages.find(x=>x.sharedPost?.id===plain.id).sharedPost.caption,'Normal #profiletopic');
+ const pref='/api/preferences/sensitive-profile';
+ assert.equal((await req(pref,'b','POST',{active:true,profileId:a.id})).status,400);
+ assert.equal((await req(pref,'a','POST',{active:'true'})).status,400);
+ await ok(pref,'a','POST',{active:true});
+ assert.equal((await ok('/api/me','a')).profile.sensitive_profile,true);
+ const currentDM=await ok('/api/dm/'+a.id,'b');assert.notEqual(currentDM.stamp,priorDM.stamp);assert.equal(currentDM.messages.find(x=>x.sharedPost?.id===plain.id).sharedPost.caption,'Sensitive content · open original to reveal');
+ const quotePreview=(await ok('/api/post/'+quote.id,'a')).post.quote;assert.equal(quotePreview.preview,'Sensitive original · open to reveal');assert.equal(quotePreview.sensitive,true);
+
+ let cover=await ok('/api/person/'+a.id,'b');assert.equal(cover.sensitiveProfileCovered,true);assert.equal(cover.profile.has_avatar,false);assert.equal(cover.profile.has_banner,false);assert.equal(cover.posts.length,0);assert.doesNotMatch(JSON.stringify(cover),/BIO_PRIVATE|BANNER_PRIVATE|Original story/);
+ let revealed=await ok('/api/person/'+a.id+'?reveal=sensitive','b');assert.equal(revealed.profile.sensitiveRevealed,true);assert.equal(revealed.profile.bio,'BIO_PRIVATE_a');assert.equal(revealed.profile.has_banner,true);assert.ok(revealed.posts.every(p=>p.sensitive&&p.sensitiveRevealed===false));
+ assert.equal((await req('/media/avatar/'+a.id,'b')).status,404);assert.equal((await req('/media/banner/'+a.id,'b')).status,404);
+ assert.equal((await req('/media/avatar/'+a.id+'?reveal=sensitive','b')).status,200);assert.equal((await req('/media/banner/'+a.id+'?reveal=sensitive','b')).status,200);assert.equal((await req('/media/banner/'+a.id+'?reveal=sensitive','c')).status,404);
+ assert.equal((await ok('/api/explore?q=profile_a','b')).people[0].sensitive_profile,true);assert.equal((await ok('/api/explore?q=BIO_PRIVATE_a','b')).people.length,0);
+ assert.equal((await ok('/api/topics?tag=profiletopic','b')).posts.length,0);
+ const feed=(await ok('/api/feed?mode=all','b')).posts.find(p=>p.id===plain.id);assert.equal(feed.sensitive,true);assert.equal(feed.individually_sensitive,false);assert.doesNotMatch(JSON.stringify(feed),/profiletopic/);
+ assert.equal((await ok('/api/post/'+plain.id+'?reveal=sensitive','b')).post.body,'Normal #profiletopic');
+ assert.equal((await req('/api/post/'+plain.id+'?reveal=sensitive','c')).status,404);
+ assert.equal((await req('/api/post/'+plain.id+'/quote-repost','b','POST',{text:'Quote',revision:1,privacyReviewed:true,audienceReviewed:true})).status,404);
+ assert.equal((await req('/api/collab-posts/'+plain.id,'a')).status,404);
+ const stories=(await ok('/api/stories','b')).stories;assert.equal(stories.find(x=>x.id===story.id).body,'');assert.equal(stories.find(x=>x.id===story.id).sensitiveRevealed,false);
+ const shown=(await ok('/api/stories?reveal='+story.id,'b')).stories;assert.equal(shown.find(x=>x.id===story.id).body,'Original story');assert.equal(shown.find(x=>x.id===story2.id).body,'');
+ assert.equal((await env.pg.query('SELECT status FROM protected_safe_posts WHERE post=$1',[safe.id])).rows[0].status,'revoked');
+ assert.equal((await req('/api/teen-safe/profile','a','POST',{requested:true})).status,409);
+ assert.equal((await req('/api/teen-safe/posts','a','POST',{id:safe.id,requested:true})).status,409);
+ await assert.rejects(env.pg.query("UPDATE protected_safe_posts SET status='approved' WHERE post=$1",[safe.id]),/Sensitive posts cannot/);
+ await ok(pref,'a','POST',{active:false});
+ assert.equal((await ok('/api/post/'+plain.id,'b')).post.sensitive,false);
+ assert.equal((await ok('/api/post/'+flagged.id,'b')).post.sensitive,true);
+ assert.equal((await env.pg.query('SELECT status FROM protected_safe_posts WHERE post=$1',[safe.id])).rows[0].status,'revoked');
+ assert.equal((await ok('/api/teen-safe/profile','a')).requested,false);
+ assert.equal((await ok('/api/person/'+a.id,'b')).profile.bio,'BIO_PRIVATE_a');
+ console.log('Sensitive profiles: owner-only setting, current profile and inherited post/story covers, no profile preview/hashtag leak, authorized reveal and avatar/banner read, collaboration and quote denial, teen-review revocation, independent per-post warnings, no automatic restoration.');
+}finally{await env.pg.close()}
