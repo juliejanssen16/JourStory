@@ -388,3 +388,8 @@
 .voice-player{display:flex;align-items:flex-start;gap:.6rem;max-width:100%;margin:.5rem 0;padding:.6rem;border:1px solid var(--edge);border-radius:14px;background:var(--card);overflow-wrap:anywhere}
 .voice-player-icon{font-size:1.6rem;line-height:1.4}.voice-player-main{min-width:0;flex:1;display:grid;gap:.4rem}.voice-player-main button{justify-self:start;min-height:44px}.voice-player-error:empty{display:none}
 @media(max-width:550px){.voice-compose-row button,.voice-player-main button{min-height:44px}.voice-player-audio audio{width:100%}}
+
+/* Protected teen avatars and private workspace */
+.protected-avatar{width:42px;height:42px;border-radius:50%;display:inline-grid;place-items:center;flex:none;border:3px solid #ff20a9;background:#fff0fa;color:#802251;overflow:hidden;font-weight:700;vertical-align:middle}
+.protected-avatar img{width:100%;height:100%;object-fit:cover}.protected-photo-preview{width:86px;height:86px;object-fit:cover}.protected-person,.protected-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.protected-tabs{display:flex;flex-wrap:wrap;gap:8px}.protected-top .protected-tabs{width:100%}.protected-message{padding:14px;border:1px solid var(--border,#efc4d5);border-radius:16px;margin:9px 0;max-width:90%;overflow-wrap:anywhere}.protected-message.mine{margin-left:auto;background:#ffe8f5;color:#682b48}.protected-messages{max-height:52vh;overflow:auto}.protected-message p{white-space:pre-wrap}.protected-person details{font-size:.875rem}
+[data-protected-form]{display:grid;gap:12px;margin:12px 0}[data-protected-form] label{display:grid;gap:6px}[data-protected-form] input,[data-protected-form] select,[data-protected-form] textarea{width:100%;min-width:0;box-sizing:border-box}

@@ -89,7 +89,8 @@ Deno.serve(async(request:Request)=>{
    const g=settings[0],monitorExpired=!!g?.instant_operated&&(!g.safety_checked_at||g.safety_checked_at<=Date.now()-86400000),available=cfg("JOURSTORY_OPEN_REGISTRATION")==="1"&&!g?.registration_paused&&!g?.community_paused&&!monitorExpired&&!(g?.mode==="invite"&&g?.max_accounts>25&&(!g.safety_checked_at||g.safety_checked_at<=Date.now()-86400000));
    const instant=available&&cfg("JOURSTORY_INSTANT_AVAILABLE")==="1"&&g?.mode==="public"&&g?.instant_reviewed&&g?.controller_reviewed_at!=null&&g?.controller_review_version===g?.policy_version;
    const full=Math.max(Number(g?.accounts)||0,Number(g?.profiles)||0)>=Math.min(Number(g?.max_accounts)||25,g?.mode==="invite"?250:25),atCapacity=!!(available&&g?.mode==="invite"&&!g?.instant_operated&&g?.controller_reviewed_at&&g?.controller_review_version===g?.policy_version&&g?.safety_checked_at&&g.safety_checked_at>Date.now()-86400000&&full);
-   return out(origin,200,{registrationOpen:!full&&!!(instant||(available&&g?.mode==="invite")),atCapacity,waitlistOpen:atCapacity,emailRegistration:cfg("JOURSTORY_EMAIL_REGISTRATION")==="1",googleReady:false,inviteOnly:!instant,memberLinksEnabled:!!g?.member_links_enabled,registrationPaused:!!g?.registration_paused});
+   const protectedControl=await sql`SELECT allow_signup,policy_version FROM jourstory.protected_enrollment_control WHERE slot=1`;
+   return out(origin,200,{protectedRegistrationOpen:!full&&available&&g?.mode==='invite'&&!!protectedControl[0]?.allow_signup,protectedVersion:protectedControl[0]?.policy_version,registrationOpen:!full&&!!(instant||(available&&g?.mode==="invite")),atCapacity,waitlistOpen:atCapacity,emailRegistration:cfg("JOURSTORY_EMAIL_REGISTRATION")==="1",googleReady:false,inviteOnly:!instant,memberLinksEnabled:!!g?.member_links_enabled,registrationPaused:!!g?.registration_paused});
   }
   const dmTopics=new Set<string>(),feedTopics=new Set<string>(),waitlistAlerts=new Set<string>();
   const result=await sql.begin(async(tx)=>{
@@ -142,7 +143,18 @@ Deno.serve(async(request:Request)=>{
   }
   // Only after the database transaction has committed, erase the corresponding authentication account.
   if(path==="/api/account"&&request.method==="DELETE"&&result.ok&&identity){
+   const deletion=await result.clone().json();
    const {error}=await service.auth.admin.deleteUser(identity.id);
+   if(deletion.protectedEnrollment){
+    if(error)return out(origin,409,{error:"The protected account remains locked. Authentication deletion failed; retry or contact the privacy contact."});
+    try{
+     await sql.begin(async(tx)=>{
+      await tx`SELECT pg_advisory_xact_lock(4921290001)`;
+      const deleted=await tx`DELETE FROM jourstory.protected_enrollments WHERE auth_id=${identity.id} RETURNING invite_id`;
+      if(deleted[0])await tx`DELETE FROM jourstory.protected_invites WHERE id=${deleted[0].invite_id} AND status='claimed'`;
+     });
+    }catch{return out(origin,500,{error:"Authentication was deleted; the private age record needs erasure by the privacy contact."});}
+   }
    return out(origin,200,{ok:true,authDeleted:!error,detail:error?"JourStory profile erased; authentication deletion needs a retry through the privacy contact.":undefined});
   }
   const headers=new Headers(result.headers);for(const [k,v] of Object.entries(cors(origin)))headers.set(k,v);

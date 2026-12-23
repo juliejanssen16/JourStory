@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
+const e=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+let dialogMarkup='',calls=[];const main={innerHTML:'',querySelectorAll:()=>[]},view={innerHTML:''},right={innerHTML:''};
+const state={protectedActive:true,protectedProfile:{id:'t1',display_name:'Rose'},me:null};
+const map={'/teen/feed':{posts:[{id:'p1',author:{id:'t2',display_name:'<Peer>',avatar:'cloud'},text:'Test post'}]},'/teen/people':{people:[{id:'t2',display_name:'Peer',avatar:'cloud'}]},'/teen/messages?peer=t2':{messages:[{id:'m1',author:'t2',text:'Hi',created:Date.now()}]},'/teen/profile':{profile:{id:'t1',display_name:'Rose',avatar:'rose'}},'/teen/photo':{photo:null},'/teen/safe-posts':{posts:[{text:'Reviewed text'}]},'/teen-safe/profile':{requested:true},'/teen-safe/posts':{posts:[{id:'x',status:'pending'}]}};
+const context={state,main,e,head:(title,desc)=>title+desc,$:id=>({'#protected-view':view,'#right':right}[id]||null),api:async(path)=>{calls.push(path);return map[path]},document:{addEventListener(){}},window:{addEventListener(){}},dialog:(t,b)=>{dialogMarkup=b},Date};
+vm.createContext(context);vm.runInContext(fs.readFileSync('web/protected-ui.js','utf8')+'\nthis.ui={protectedTeenView,protectedAdultDialog,protectedAvatar,setTab:x=>protectedTab=x};',context);
+await context.ui.protectedTeenView();assert.match(view.innerHTML,/Only approved teen connections/);assert.match(view.innerHTML,/protected-avatar/);assert.match(view.innerHTML,/&lt;Peer&gt;/);assert.doesNotMatch(view.innerHTML,/data-private-media|Global post option/);
+context.ui.setTab('messages');await context.ui.protectedTeenView();assert.match(view.innerHTML,/private message/i);assert.match(view.innerHTML,/protected-avatar/);assert.match(view.innerHTML,/Hi/);
+context.ui.setTab('profile');await context.ui.protectedTeenView();assert.match(view.innerHTML,/Profile picture/);assert.match(view.innerHTML,/metadata/);assert.match(view.innerHTML,/Request photo review/);
+context.ui.setTab('safe');await context.ui.protectedTeenView();assert.match(view.innerHTML,/Read-only, anonymous/);assert.doesNotMatch(view.innerHTML,/data-person/);
+state.me={id:'adult'};await context.ui.protectedAdultDialog('profile');assert.match(dialogMarkup,/type="checkbox" name="requested" checked/);await context.ui.protectedAdultDialog('post','x');assert.match(dialogMarkup,/type="checkbox" name="requested" checked/);
+const client=fs.readFileSync('web/client.js','utf8');assert.match(client,/if\(state\.protectedEnrollment\).*protectedTeenView/);assert.match(client,/data-protected-adult="post"/);assert.match(client,/data-protected-adult="profile"/);
+console.log('Verified integrated teen feed, message/profile/safe content render, private photo path, escaped content, child-safe checkboxes and pink avatars.');

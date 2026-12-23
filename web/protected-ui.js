@@ -1,0 +1,100 @@
+// Connected only through the authenticated JourStory API. No fictional role switch.
+let protectedTab='feed',protectedPeer=null,protectedRunId=0;
+const protectedAvas={rose:'🌹',cloud:'☁',star:'★',leaf:'🌿',lilac:'✿',initials:'♡'};
+const protectedAvatar=p=>'<span class="protected-avatar" data-protected-avatar="'+e(p.id||'')+'" aria-hidden="true">'+e(protectedAvas[p.avatar]||((p.display_name||'♡').slice(0,1).toUpperCase()))+'</span>';
+const protectedButton=(action,label,id='')=>'<button type="button" class="secondary" data-protected-action="'+e(action)+'" data-id="'+e(id)+'">'+e(label)+'</button>';
+const protectedReport=(type,target)=>'<details><summary>Report</summary><form data-protected-form="report" data-kind="'+e(type)+'" data-id="'+e(target)+'"><label>Reason<input name="reason" required maxlength="240"></label><button class="secondary">Send private report</button></form></details>';
+async function protectedTeenView(){
+ const cycle=++protectedRunId;const me=state.protectedProfile;
+ const panes=[['feed','Teen feed'],['profile','My profile'],['connections','Connections'],['messages','Messages'],['safe','Reviewed posts']];
+ main.innerHTML=head('JourStory Teen','A private space for approved teenage connections.')+'<section class="panel protected-top">'+protectedAvatar(me)+'<strong>'+e(me.display_name)+'</strong><div class="protected-tabs">'+panes.map(([id,label])=>protectedButton('tab',label,id)).join('')+protectedButton('refresh','Refresh')+'</div></section><div id="protected-view"><p>Loading…</p></div><section class="panel"><div class="dialog-actions"><button class="secondary" data-legal-action="export">Export my data</button><button class="secondary" data-legal-action="contact">Get help</button><button class="danger-button" data-action="delete-account">Delete account</button><button class="secondary" data-auth-action="signout">Sign out</button></div></section>';
+ if($('#right'))$('#right').innerHTML='';
+ let view='';
+ try{
+  if(protectedTab==='feed'){
+   const d=await api('/teen/feed');
+   view='<section class="panel"><h2>Share a little update</h2><form data-protected-form="post"><label>Text<textarea name="text" required maxlength="500"></textarea></label><p class="fineprint">Only approved teen connections can see this post. Global posting and custom media are unavailable.</p><button class="primary">Post privately</button></form></section>'+d.posts.map(p=>'<article class="panel"><div class="protected-person">'+protectedAvatar(p.author)+'<strong>'+e(p.author.display_name)+'</strong></div><p>'+e(p.text)+'</p>'+(p.author.id===me.id?protectedButton('delete-post','Delete',p.id):protectedReport('post',p.id))+'</article>').join('');
+  }else if(protectedTab==='profile'){
+   const {profile:p}=await api('/teen/profile');const photo=await api('/teen/photo');
+   view='<section class="panel"><h2>Edit your profile</h2><div class="protected-person">'+protectedAvatar(p)+'<strong>'+e(p.display_name)+'</strong></div><form data-protected-form="profile"><label>Nickname<input name="display_name" maxlength="32" required value="'+e(p.display_name)+'"></label><label>Bio<textarea name="bio" maxlength="120">'+e(p.bio||'')+'</textarea></label><label>Avatar<select name="avatar">'+Object.keys(protectedAvas).map(k=>'<option value="'+k+'" '+(p.avatar===k?'selected':'')+'>'+e(protectedAvas[k]+' '+k)+'</option>').join('')+'</select></label><button class="primary">Save profile</button></form><hr><h3>Profile picture</h3><p>Choose an image. It is converted to a small image without embedded metadata and must be approved before friends see it.</p>'+(photo.photo&&/^[-A-Za-z0-9+/=]+$/.test(photo.photo)?'<img class="protected-avatar protected-photo-preview" alt="Your profile photo" src="data:image/png;base64,'+photo.photo+'"><p>Status: '+e(photo.status)+'</p>':'')+'<form data-protected-form="photo"><input type="file" name="photo" accept="image/png,image/jpeg,image/webp" required><button class="secondary">Request photo review</button></form>'+protectedButton('delete-photo','Remove photo')+'</section>';
+  }else if(protectedTab==='connections'){
+   const d=await api('/teen/connections');view='<section class="panel"><h2>Private connections</h2><p>No public discovery. Invite a teen you know using a single-use connection code.</p>'+protectedButton('code','Generate code')+'<p id="protected-code" aria-live="polite"></p><form data-protected-form="connect"><label>Connection code<input name="code" required maxlength="100" autocomplete="off"></label><button class="primary">Request connection</button></form></section><section class="panel"><h2>Pending requests</h2>'+d.requests.map(p=>'<div class="protected-person">'+protectedAvatar(p)+e(p.display_name)+protectedButton('approve','Approve',p.id)+protectedButton('reject','Reject',p.id)+'</div>').join('')+'<h2>Your approved friends</h2>'+d.people.map(p=>'<div class="protected-person">'+protectedAvatar(p)+e(p.display_name)+protectedButton('dm','Message',p.id)+protectedButton('remove','Remove',p.id)+protectedButton('block','Block',p.id)+protectedReport('profile',p.id)+'</div>').join('')+'</section>';
+  }else if(protectedTab==='messages'){
+   const {people}=await api('/teen/people');const selected=people.find(p=>p.id===protectedPeer)||people[0];protectedPeer=selected?.id||null;
+   view='<section class="panel"><h2>Private messages</h2><div class="protected-tabs">'+people.map(p=>'<div class="protected-person">'+protectedAvatar(p)+protectedButton('dm',p.display_name,p.id)+'</div>').join('')+'</div>'+(selected?'<div class="protected-person">'+protectedAvatar(selected)+'<strong>'+e(selected.display_name)+'</strong></div>':'<p>Connect with another approved teen first.</p>');
+   if(selected){const d=await api('/teen/messages?peer='+encodeURIComponent(selected.id));view+='<div class="protected-messages">'+[...d.messages].reverse().map(m=>'<article class="protected-message '+(m.author===me.id?'mine':'')+'">'+protectedAvatar(m.author===me.id?me:selected)+'<p>'+e(m.text)+'</p><small>'+e(new Date(m.created).toLocaleString())+'</small>'+(m.author===me.id?protectedButton('delete-message','Delete',m.id):protectedReport('message',m.id))+'</article>').join('')+'</div><form data-protected-form="message"><textarea name="text" maxlength="500" required placeholder="Write a private message"></textarea><button class="primary">Send</button></form>'}view+='</section>';
+  }else if(protectedTab==='safe'){const d=await api('/teen/safe-posts');view='<section class="panel"><h2>Reviewed posts</h2><p>Read-only, anonymous posts reviewed by the owner. No links to adult accounts or interactions.</p></section>'+d.posts.map(p=>'<article class="panel"><span class="badge">Reviewed</span><p>'+e(p.text)+'</p></article>').join('')}
+ }catch(error){view='<section class="panel"><p>'+e(error.message)+'</p>'+protectedButton('refresh','Check again')+'</section>'}
+ if(cycle!==protectedRunId||!state.protectedActive)return;const node=$('#protected-view');if(!node)return;node.innerHTML=view;
+ // Images are fetched only through authenticated protected authorization. No reusable public URLs.
+ const avatars=[...main.querySelectorAll('[data-protected-avatar]')];const ids=[...new Set(avatars.map(el=>el.dataset.protectedAvatar).filter(Boolean))].slice(0,30);
+ for(const id of ids){void api('/teen/photo?member='+encodeURIComponent(id)).then(d=>{if(cycle!==protectedRunId||!state.protectedActive||!d.photo||!/^[-A-Za-z0-9+/=]+$/.test(d.photo))return;for(const a of avatars.filter(n=>n.dataset.protectedAvatar===id)){if(!a.isConnected)continue;const img=document.createElement('img');img.alt='';img.src='data:image/png;base64,'+d.photo;a.replaceChildren(img)}}).catch(()=>{})}
+}
+async function protectedPixels(file){
+ if(!file||!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>15000000)throw Error('Choose a JPG, PNG or WebP under 15 MB.');
+ const bitmap=await createImageBitmap(file);try{const canvas=document.createElement('canvas');canvas.width=canvas.height=128;const ctx=canvas.getContext('2d',{willReadFrequently:true});if(!ctx)throw Error('Image processing unavailable.');const n=Math.min(bitmap.width,bitmap.height);ctx.fillStyle='#fff';ctx.fillRect(0,0,128,128);ctx.drawImage(bitmap,(bitmap.width-n)/2,(bitmap.height-n)/2,n,n,0,0,128,128);const p=ctx.getImageData(0,0,128,128).data;let out='';for(let i=0;i<p.length;i+=4)out+=String.fromCharCode(p[i],p[i+1],p[i+2]);return btoa(out)}finally{bitmap.close()}
+}
+document.addEventListener('submit',async ev=>{
+ const f=ev.target.closest('[data-protected-form]');if(!f||!state.protectedActive)return;ev.preventDefault();ev.stopImmediatePropagation();if(!f.reportValidity())return;
+ const d=new FormData(f),action=f.dataset.protectedForm,button=f.querySelector('button');button.disabled=true;
+ try{
+  if(action==='post')await api('/teen/posts','POST',{text:d.get('text').trim(),audience:'followers'});
+  else if(action==='profile')await api('/teen/profile','POST',{display_name:d.get('display_name').trim(),bio:d.get('bio').trim(),avatar:d.get('avatar')});
+  else if(action==='connect')await api('/teen/connections','POST',{action:'request',code:d.get('code').trim()});
+  else if(action==='message')await api('/teen/messages','POST',{peer:protectedPeer,text:d.get('text').trim()});
+  else if(action==='report')await api('/teen/report','POST',{type:f.dataset.kind,target:f.dataset.id,reason:d.get('reason').trim()});
+  else if(action==='photo')await api('/teen/photo','POST',{pixels:await protectedPixels(d.get('photo'))});
+  else return;
+  toast('Saved.');await protectedTeenView();
+ }catch(error){toast(error.message)}finally{button.disabled=false}
+},true);
+document.addEventListener('click',async ev=>{
+ const b=ev.target.closest('[data-protected-action]');if(!b||!state.protectedActive)return;ev.preventDefault();ev.stopImmediatePropagation();const a=b.dataset.protectedAction,id=b.dataset.id;b.disabled=true;
+ try{
+  if(a==='tab')protectedTab=id;
+  else if(a==='dm'){protectedTab='messages';protectedPeer=id}
+  else if(a==='code'){const d=await api('/teen/connections','POST',{action:'generate'});$('#protected-code').textContent=d.code;return;}
+  else if(['approve','reject','remove','block'].includes(a)){await api(a==='block'?'/teen/block':'/teen/connections','POST',a==='block'?{peer:id}:{action:a,peer:id})}
+  else if(a==='delete-post'||a==='delete-message'){if(!confirm('Delete this item?'))return;await api('/teen/'+(a==='delete-post'?'posts':'messages')+'/'+encodeURIComponent(id),'DELETE')}
+  else if(a==='delete-photo'){if(!confirm('Remove your current photo?'))return;await api('/teen/photo','DELETE')}
+  else if(a!=='refresh')return;
+  await protectedTeenView();
+ }catch(error){toast(error.message)}finally{b.disabled=false}
+},true);
+
+function protectedSignup(){
+ const cfg=JSAuth.config();
+ if(!cfg.protectedRegistrationOpen||!JSAuth.protectedInvitePending()){dialog('Protected teen enrollment','<p>Teen signup is currently unavailable. Your invitation will not grant adult access.</p>');return;}
+ dialog('Create a protected teen account','<p>For invited people aged 15–17 only. Your age declaration is recorded, not independently verified. Your account is pending until eligibility and required guardian authorization are confirmed.</p><form id="protected-signup"><label>Email<input name="email" type="email" autocomplete="email" required></label><label>Password<input name="password" type="password" autocomplete="new-password" minlength="15" maxlength="128" required></label><label>Age<select name="age" required><option value="">Choose age</option><option>15</option><option>16</option><option>17</option></select></label><p id="protected-wording" class="notice-box">Select your age to see the declaration.</p><label><input name="declared" type="checkbox" required> I declare that the selected age is truthful.</label><label><input name="terms" type="checkbox" required> I accept the protected account terms.</label><label><input name="privacy" type="checkbox" required> I have read the protected account privacy notice.</label><p class="fineprint">The protected terms and privacy notice must be finalized before enrollment opens. The current declaration version is '+e(cfg.protectedVersion)+'.</p><p class="error-text" role="alert"></p><button class="primary">Create pending account</button></form>');
+ const f=$('#protected-signup');f.age?.addEventListener('change',()=>{f.declared.checked=false;$('#protected-wording').textContent=f.age.value?'I declare that I am '+f.age.value+' years old and the information I provided is truthful. I understand this declaration does not verify my age.':'Select your age to see the declaration.'});
+ f.addEventListener('submit',async ev=>{ev.preventDefault();ev.stopImmediatePropagation();if(!f.reportValidity())return;const d=new FormData(f),btn=f.querySelector('button');btn.disabled=true;try{if(await JSAuth.protectedSignUp(d.get('email').trim(),d.get('password'),{age:d.get('age'),declared:d.get('declared')==='on',terms:d.get('terms')==='on',privacy:d.get('privacy')==='on',version:cfg.protectedVersion})){dismiss();await init()}else verificationDialog(d.get('email'),'signup')}catch(error){f.querySelector('.error-text').textContent=error.message}finally{btn.disabled=false}});
+}
+window.addEventListener('jourstory-protected-invite-open',()=>protectedSignup());
+async function protectedAdultDialog(action,id){
+ if(!state.me)return;
+ if(action==='profile'){
+  const d=await api('/teen-safe/profile');
+  dialog('Child-safe profile preference','<form id="protected-adult-review"><p>Opt in to moderator review of appropriate global text posts. Your adult profile remains private to eligible adult accounts; teens never see the author or contact details.</p><label class="checkbox"><input type="checkbox" name="requested" '+(d.requested?'checked':'')+'> Request child-safe review</label><p class="fineprint">This is not automatic approval. No adult-to-teen interactions.</p><button class="primary">Save preference</button></form>');
+ }else if(action==='post'){
+  const d=await api('/teen-safe/posts'),p=d.posts.find(x=>x.id===id);if(!p)throw Error('This post is unavailable.');
+  dialog('Child-safe post preference','<form id="protected-adult-review"><p>Request review of this exact post. Only global plain-text posts without contact information or media can appear anonymously in the teen area. Changing the post invalidates approval.</p><label class="checkbox"><input type="checkbox" name="requested" '+(['pending','approved'].includes(p.status)?'checked':'')+'> Request child-safe review</label><p class="fineprint">Current status: '+e(p.status||'Adult-only')+'</p><button class="primary">Save preference</button></form>');
+ }else if(action==='invites'){
+  let d;try{d=await api('/teen-invites')}catch(error){dialog('Teen invitations','<p>'+e(error.message)+'</p><p class="fineprint">Registration remains locked until the owner completes the teen eligibility setup.</p>');return}
+  dialog('Teen invitations','<p>Only eligible adults may request teen invitations; the owner reviews each request.</p><button class="primary" data-protected-adult="request-invite">Request teen invite</button>'+d.invites.map(i=>'<p>'+e(i.status)+' · '+e(new Date(i.created_at).toLocaleString())+'</p>').join(''));return;
+ }else if(action==='moderation'){
+  const [invites,safe,reports,photos]=await Promise.all([api('/moderation/teen-invites').catch(()=>({invites:[],closed:true})),api('/moderation/teen-safe'),api('/moderation/teen-reports'),api('/moderation/teen-photos')]);
+  dialog('Teen moderation','<h3>Invitation requests</h3>'+(invites.closed?'<p>Protected invitations are disabled.</p>':'')+invites.invites.map(i=>'<div class="notice-box">'+e(i.status)+' '+(i.status==='pending'?'<button class="secondary" data-protected-adult="review-invite" data-id="'+e(i.id)+'" data-review="approve">Approve</button><button class="secondary" data-protected-adult="review-invite" data-id="'+e(i.id)+'" data-review="reject">Reject</button>':'')+'</div>').join('')+'<h3>Child-safe content</h3>'+safe.posts.map(p=>'<div class="notice-box"><p>'+e(p.text)+'</p><small>'+e(p.author)+' · '+e(p.status)+'</small>'+(p.status==='pending'?'<button class="secondary" data-protected-adult="review-content" data-id="'+e(p.id)+'" data-revision="'+Number(p.revision)+'" data-review="approve">Approve exact revision</button><button class="secondary" data-protected-adult="review-content" data-id="'+e(p.id)+'" data-revision="'+Number(p.revision)+'" data-review="reject">Reject</button>':p.status==='approved'?'<button class="secondary" data-protected-adult="review-content" data-id="'+e(p.id)+'" data-revision="'+Number(p.revision)+'" data-review="revoke">Revoke</button>':'')+'</div>').join('')+'<h3>Profile photo reviews</h3>'+photos.photos.map(p=>'<div class="notice-box">'+(/^[-A-Za-z0-9+/=]+$/.test(p.png)?'<img class="protected-avatar protected-photo-preview" alt="Photo for moderation" src="data:image/png;base64,'+p.png+'">':'')+'<button class="secondary" data-protected-adult="review-photo" data-id="'+e(p.member)+'" data-revision="'+e(p.revision)+'" data-review="approve">Approve</button><button class="secondary" data-protected-adult="review-photo" data-id="'+e(p.member)+'" data-revision="'+e(p.revision)+'" data-review="reject">Reject</button></div>').join('')+'<h3>Reports (reported evidence only)</h3>'+reports.reports.map(r=>'<div class="notice-box"><p>'+e(r.reason)+'</p><p>'+e(r.evidence)+'</p>'+(r.reviewed?'<small>'+e(r.resolution)+'</small>':'<form data-protected-report-review data-id="'+e(r.id)+'"><select name="action"><option value="dismiss">Dismiss</option><option value="remove">Remove content</option><option value="pause">Pause membership</option></select><input name="reason" required minlength="3" maxlength="240" placeholder="Decision reason"><button class="secondary">Confirm decision</button></form>')+'</div>').join(''));return;
+ }
+ const f=$('#protected-adult-review');if(f)f.addEventListener('submit',async ev=>{ev.preventDefault();ev.stopImmediatePropagation();try{await api(action==='profile'?'/teen-safe/profile':'/teen-safe/posts','POST',{...(action==='post'?{id}:{}),requested:f.querySelector('[name=requested]').checked});dismiss();toast('Preference saved.')}catch(error){toast(error.message)}});
+}
+document.addEventListener('click',async ev=>{
+ const b=ev.target.closest('[data-protected-adult]');if(!b||!state.me)return;ev.preventDefault();ev.stopImmediatePropagation();b.disabled=true;const action=b.dataset.protectedAdult;
+ try{
+  if(action==='request-invite'){await api('/teen-invites','POST',{action:'request'});await protectedAdultDialog('invites')}
+  else if(action==='review-invite'){const result=await api('/moderation/teen-invites','POST',{id:b.dataset.id,action:b.dataset.review});if(result.secret){dialog('One-time teen invitation','<p>Share with the intended eligible person only. This link is shown once, and is not proof of age.</p><textarea readonly>'+e(location.origin+location.pathname+'#teen-invite='+result.secret)+'</textarea>')}else await protectedAdultDialog('moderation')}
+  else if(action==='review-content'){await api('/moderation/teen-safe','POST',{id:b.dataset.id,revision:Number(b.dataset.revision),action:b.dataset.review});await protectedAdultDialog('moderation')}
+  else if(action==='review-photo'){await api('/moderation/teen-photos','POST',{member:b.dataset.id,revision:b.dataset.revision,action:b.dataset.review});await protectedAdultDialog('moderation')}
+  else await protectedAdultDialog(action,b.dataset.id);
+ }catch(error){toast(error.message)}finally{b.disabled=false}
+},true);
+document.addEventListener('submit',async ev=>{const f=ev.target.closest('[data-protected-report-review]');if(!f||!state.admin)return;ev.preventDefault();ev.stopImmediatePropagation();if(!f.reportValidity()||!confirm('Apply this moderation decision?'))return;const d=new FormData(f);try{await api('/moderation/teen-reports','POST',{id:f.dataset.id,action:d.get('action'),reason:d.get('reason')});await protectedAdultDialog('moderation')}catch(error){toast(error.message)}},true);

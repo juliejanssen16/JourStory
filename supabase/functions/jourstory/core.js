@@ -1,3 +1,5 @@
+import {protectedSafetyRoute} from './protected-safety.js';
+import {protectedEnrollmentRoute,protectedInviteRoute} from './protected-enrollment.js';
 import {voiceAvailable,voiceControl,voicePrepare,voiceAttach,voiceMeta,voiceHas,voiceCaptureReport,voiceCleanup,voiceExport,voiceMedia} from './voice-notes.js';
 import {collabRoute,collabExport,collabCleanup} from './collab-posts.js';
 import {verifiedRoute,verifiedOwner,verifiedCleanup} from './verified-badges.js';
@@ -441,6 +443,13 @@ async function pruneExpired(env,full=false){
  await run(db,'DELETE FROM status_report_evidence WHERE expires<=?',now());
  const n=await run(db,"DELETE FROM legal_notices WHERE status IN ('dismissed','actioned') AND GREATEST(reviewed,COALESCE(receipt_sent_at,0),COALESCE(decision_sent_at,0))<? AND (email='' OR (receipt_sent_at IS NOT NULL AND decision_sent_at IS NOT NULL))",now()-180*DAY);
  await run(db,"DELETE FROM reports WHERE status<>'open' AND created<?",now()-180*DAY);
+ await run(db,"DELETE FROM protected_teen_codes WHERE expires<=clock_timestamp()");
+ await run(db,"DELETE FROM protected_teen_connections WHERE NOT accepted AND created<clock_timestamp()-interval '7 days'");
+ await run(db,"DELETE FROM protected_teen_messages WHERE created<clock_timestamp()-interval '7 days'");
+ await run(db,"DELETE FROM protected_teen_posts WHERE created<clock_timestamp()-interval '30 days'");
+ await run(db,"DELETE FROM protected_teen_reports WHERE created<clock_timestamp()-interval '30 days'");
+ await run(db,"DELETE FROM protected_teen_limits WHERE bucket<floor(extract(epoch from clock_timestamp())/3600)::bigint-24");
+ await run(db,"DELETE FROM protected_invites WHERE status<>'claimed' AND expires_at<clock_timestamp()-interval '7 days'");
  await run(db,'DELETE FROM signup_invites WHERE expires_at<=now()');await inviteLinkCleanup(env);await waitlistCleanup(env);
  await run(db,'DELETE FROM interaction_limits WHERE bucket<?',now()-2*DAY);
  await run(db,'DELETE FROM follow_requests WHERE created<?',now()-30*DAY);
@@ -531,6 +540,7 @@ export async function handler(request,env,identity=null){
  const db=env.DB;
  if(identity?.emailConfirmed&&env.OWNER_EMAIL&&identity.email?.toLowerCase()===env.OWNER_EMAIL.toLowerCase())await run(db,'INSERT OR IGNORE INTO site_admin(slot,auth_id) VALUES(1,?)',auth);
  const me=await first(db,'SELECT *,profile_verified(id) AS verified FROM profiles WHERE auth_id=?',auth);
+ if(!me||path==='/api/protected/enrollment'){const protectedResponse=await protectedEnrollmentRoute(request,env,identity,{first,rows,run,json,err,body,isTrustedWrite});if(protectedResponse)return protectedResponse;}
  const suspension=me?await first(db,'SELECT basis,reason,created FROM member_suspensions WHERE profile_id=?',me.id):null;
  const admin=!!await first(db,'SELECT 1 AS yes FROM site_admin WHERE slot=1 AND auth_id=?',auth);
  if(path==='/api/me'&&method==='GET')return json({signedIn:true,profile:publicProfile(me),voiceAvailable:await voiceAvailable(env,me),spotifyPilot:spotifyPilot(env,me),pushReady:pushReady(env),admin,registrationOpen:!env.JOURSTORY_REGISTRATION_PAUSED&&(signupOpen(env)||admin),termsRequired:!accepted(me),termsVersion:TERMS_VERSION,suspension,privacyPaused:!!me?.privacy_paused_at,communityPaused:!!env.JOURSTORY_COMMUNITY_PAUSED&&!admin});
@@ -605,6 +615,8 @@ export async function handler(request,env,identity=null){
   if(!ownMedia)return err('Review the updated terms and confirm you are 18 or older before using JourStory.',403);
  }
 
+ if(['/api/teen-safe/profile','/api/teen-safe/posts','/api/moderation/teen-safe','/api/moderation/teen-reports','/api/moderation/teen-photos'].includes(path))return protectedSafetyRoute(request,env,me,verifiedOwner(identity,env,admin),{first,rows,run,json,err,body});
+ if(path==='/api/teen-invites'||path==='/api/moderation/teen-invites')return protectedInviteRoute(request,env,me,verifiedOwner(identity,env,admin),{first,rows,run,json,err,body});
  if(path==='/api/voice/owner')return voiceControl(request,env,verifiedOwner(identity,env,admin),{body});
  if(path.startsWith('/media/voice-report/')&&method==='GET')return voiceMedia(request,env,me,verifiedOwner(identity,env,admin),{reports:true});
  if(path.startsWith('/media/voice/')&&method==='GET')return voiceMedia(request,env,me,admin);
