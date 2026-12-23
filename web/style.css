@@ -256,3 +256,5 @@
 .story-likers{display:grid;gap:8px;list-style:none;padding:0;max-height:45vh;overflow:auto}
 .story-likers li{border-radius:10px;padding:8px 12px;background:#fff5f9;overflow-wrap:anywhere}
 @media(max-width:480px){.story-social-actions{gap:6px}.story-social-actions button{flex:1 1 120px}.story-highlight-label{width:100%;text-align:center}}
+
+.reel-repost-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:6px 0}.reel-repost-row:empty{display:none}.reel-repost-row button{min-height:44px}.reel-repost-row .selected{background:#fce0eb;border-color:#eaaac4;color:#9b285b}.reel-repost-attribution{font-size:.84rem;overflow-wrap:anywhere;white-space:normal}

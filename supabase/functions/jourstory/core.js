@@ -193,8 +193,10 @@ async function feedInteractionRows(db,viewer,ids){
  EXISTS(SELECT 1 FROM likes l WHERE l.post=p.id AND l.actor=?) AS liked
  FROM posts p WHERE p.id IN (${ids.map(()=>'?').join(',')}) AND post_visible(?,p.id)`,viewer,viewer,viewer,...ids,viewer);
 }
-async function postRows(db,me,where='',args=[],offset=0){
- const result=await rows(db,`SELECT p.id,p.author,p.body,p.alt,p.created,p.audience,p.gif_id,p.revision,p.edited_at,EXISTS(SELECT 1 FROM post_edit_reviews er WHERE er.post=p.id AND er.actor=? AND er.expires>?) AS edit_review_pending,CASE WHEN p.author=? THEN (SELECT count(*) FROM post_view_receipts r JOIN profiles v ON v.id=r.viewer WHERE r.post=p.id AND r.viewed_at>? AND v.receipt_consent_at IS NOT NULL AND v.receipt_consent_version=? AND v.age_confirmed=1 AND v.accepted_version=(SELECT policy_version FROM signup_control WHERE slot=1) AND member_visible(p.author,r.viewer) AND post_visible(r.viewer,p.id)) ELSE NULL END AS view_count,CASE WHEN p.image_key IS NULL THEN 0 ELSE 1 END AS has_image, (SELECT seconds FROM reels WHERE post=p.id) AS reel_seconds,
+async function postRows(db,me,where='',args=[],offset=0,repostContext=null){
+ const feedReposts=['reels','home'].includes(repostContext);
+ const order=feedReposts?"GREATEST(p.created,COALESCE((SELECT max(q.created) FROM reel_reposts q WHERE q.post=p.id AND reel_repost_visible(?,q.actor,p.id)),0))":'p.created';
+ const result=await rows(db,`SELECT p.id,p.author,p.body,p.alt,p.created,p.audience,p.gif_id,p.revision,p.edited_at,EXISTS(SELECT 1 FROM post_edit_reviews er WHERE er.post=p.id AND er.actor=? AND er.expires>?) AS edit_review_pending,CASE WHEN p.author=? THEN (SELECT count(*) FROM post_view_receipts r JOIN profiles v ON v.id=r.viewer WHERE r.post=p.id AND r.viewed_at>? AND v.receipt_consent_at IS NOT NULL AND v.receipt_consent_version=? AND v.age_confirmed=1 AND v.accepted_version=(SELECT policy_version FROM signup_control WHERE slot=1) AND member_visible(p.author,r.viewer) AND post_visible(r.viewer,p.id)) ELSE NULL END AS view_count,CASE WHEN p.image_key IS NULL THEN 0 ELSE 1 END AS has_image, (SELECT seconds FROM reels WHERE post=p.id) AS reel_seconds, (SELECT repost_allowed FROM reels WHERE post=p.id) AS reel_repost_allowed,
    u.id AS user_id,u.handle,
    CASE WHEN (approved_viewer(?,u.id) OR (u.discoverable AND u.age_confirmed=1 AND u.accepted_version=(SELECT policy_version FROM signup_control WHERE slot=1) AND EXISTS(SELECT 1 FROM signup_control WHERE slot=1 AND mode<>'public' AND NOT instant_operated AND NOT community_paused))) THEN u.display_name ELSE u.handle END AS display_name,
    CASE WHEN approved_viewer(?,u.id) THEN u.color ELSE 'rose' END AS color,
@@ -204,7 +206,15 @@ async function postRows(db,me,where='',args=[],offset=0){
    EXISTS(SELECT 1 FROM likes l WHERE l.post=p.id AND l.actor=?) AS liked,
    EXISTS(SELECT 1 FROM bookmarks b WHERE b.post=p.id AND b.actor=?) AS saved
    FROM posts p JOIN profiles u ON u.id=p.author WHERE p.hidden=0 AND ${allowed()} ${where}
-   ORDER BY p.created DESC,p.id DESC LIMIT 25 OFFSET ?`,me,now(),me,now()-30*DAY,RECEIPT_VERSION,me,me,me,me,me,me,me,me,...args,offset);
+   ORDER BY ${order} DESC,p.id DESC LIMIT 25 OFFSET ?`,me,now(),me,now()-30*DAY,RECEIPT_VERSION,me,me,me,me,me,me,me,me,...args,...(feedReposts?[me]:[]),offset);
+ const clipIds=result.filter(p=>p.reel_seconds).map(p=>p.id);
+ if(clipIds.length){
+  const marks=clipIds.map(()=>'?').join(',');
+  const mine=await rows(db,`SELECT post FROM reel_reposts WHERE actor=? AND post IN (${marks})`,me,...clipIds);
+  const ownSet=new Set(mine.map(r=>r.post));
+  const attribution=repostContext?await rows(db,`SELECT DISTINCT ON (q.post) q.post,q.actor,u.handle,q.created FROM reel_reposts q JOIN profiles u ON u.id=q.actor WHERE q.post IN (${marks}) AND reel_repost_visible(?,q.actor,q.post) ${feedReposts?'':'AND q.actor=?'} ORDER BY q.post,q.created DESC,q.actor`,...clipIds,me,...(feedReposts?[]:[repostContext])):[];
+  for(const p of result)if(p.reel_seconds){p.reposted=ownSet.has(p.id);let by=attribution.find(r=>r.post===p.id);p.repostedBy=by?{id:by.actor,handle:by.handle,created:by.created}:null;}
+ }
  return pollCards(db,me,result,'post');
 }
 // Counts only disclose reactions visible in the intersection of the post and
@@ -479,9 +489,9 @@ export async function handler(request,env,identity=null){
  const id=me.id;
  if(path==='/api/export'&&method==='GET'){
   const profile={...publicProfile(me),accepted_version:me.accepted_version,accepted_at:me.accepted_at,age_confirmed:!!me.age_confirmed,privacy_paused_at:me.privacy_paused_at||null,avatar:me.avatar_key?'/media/export/avatar/'+id:null,banner:me.banner_key?'/media/export/banner/'+id:null,dm_enabled:!!me.dm_enabled};
-  const posts=await rows(db,'SELECT p.id,p.body,p.alt,p.created,p.hidden,p.audience,p.gif_id,p.revision,p.edited_at,(p.image_key IS NOT NULL) AS has_image,(SELECT seconds FROM reels WHERE post=p.id) AS reel_seconds,ARRAY(SELECT m.recipient FROM post_audience_members m WHERE m.post=p.id ORDER BY m.recipient) AS selected_recipients FROM posts p WHERE p.author=?',id);
+  const posts=await rows(db,'SELECT p.id,p.body,p.alt,p.created,p.hidden,p.audience,p.gif_id,p.revision,p.edited_at,(p.image_key IS NOT NULL) AS has_image,(SELECT seconds FROM reels WHERE post=p.id) AS reel_seconds, (SELECT repost_allowed FROM reels WHERE post=p.id) AS reel_repost_allowed,ARRAY(SELECT m.recipient FROM post_audience_members m WHERE m.post=p.id ORDER BY m.recipient) AS selected_recipients FROM posts p WHERE p.author=?',id);
   const stories=await rows(db,'SELECT s.id,s.body,s.alt,s.created,s.expires,s.hidden,s.audience,s.highlighted,(s.image_key IS NOT NULL) AS has_image,ARRAY(SELECT m.recipient FROM story_audience_members m WHERE m.story=s.id ORDER BY m.recipient) AS selected_recipients FROM stories s WHERE s.author=? AND s.expires>?',id,now());
-  return json({exported:new Date().toISOString(),account:{email:identity.email,auth_id:identity.id,emailVerified:identity.emailConfirmed},profile,groupChats:await groupExport(env,id),storyLikes:await rows(db,'SELECT l.story,l.created FROM story_likes l JOIN stories s ON s.id=l.story WHERE l.actor=? AND s.expires>? AND story_visible(?,s.id)',id,now(),id),polls:await pollExport(db,id),statusBubble:await statusOwnExport(db,id),circles:await ownCircles(db,id,{includeUnavailable:true}),postEdits:await postEditExport(env,me),pushDevices:await pushExport(env,me),spotify:await spotifyExport(env,me),relationship:await ownRelationship(db,id),viewReceiptConsent:receiptEnabled(me)?{version:me.receipt_consent_version,at:me.receipt_consent_at}:null,viewedPosts:await rows(db,'SELECT post,viewed_at FROM post_view_receipts WHERE viewer=? AND viewed_at>?',id,now()-30*DAY),viewedStories:await rows(db,'SELECT r.story,r.viewed_at FROM story_view_receipts r JOIN stories s ON s.id=r.story WHERE r.viewer=? AND s.expires>?',id,now()),posts:posts.map(p=>({...p,media:!p.hidden?(p.reel_seconds?'/media/export/reel/'+p.id:p.has_image?'/media/export/post/'+p.id:null):null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,parent_id,reply_depth,body,gif_id,created,hidden,edit_state FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),commentReactions:await rows(db,'SELECT comment,emoji,created FROM comment_reactions WHERE actor=?',id),directMessages:await rows(db,'SELECT id,author,recipient,body,gif_id,created,expires,seen,revision,edited_at,is_reply,is_story_reply,reply_to,reply_revision FROM direct_messages WHERE (author=? OR recipient=?) AND expires>? AND (hidden=0 OR author=?)',id,id,now(),id),directMessagePins:await rows(db,'SELECT p.message,p.created FROM dm_private_pins p JOIN direct_messages m ON m.id=p.message WHERE p.actor=? AND m.expires>? AND m.hidden=0',id,now()),directMessageReactions:await rows(db,'SELECT r.message,r.emoji,r.created FROM dm_reactions r JOIN direct_messages m ON m.id=r.message WHERE r.actor=? AND m.expires>?',id,now()),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),followers:await rows(db,'SELECT actor,created FROM following WHERE target=?',id),followRequests:await rows(db,'SELECT actor,target,created FROM follow_requests WHERE actor=? OR target=?',id,id),connectionCode:await first(db,'SELECT created,expires FROM connection_codes WHERE target=? AND expires>?',id,now()),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,kind,name,email,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account and are restricted to your own media. Expired and hidden media are not available through these links; use the privacy contact if you need other retained information.'});
+  return json({exported:new Date().toISOString(),account:{email:identity.email,auth_id:identity.id,emailVerified:identity.emailConfirmed},profile,groupChats:await groupExport(env,id),reelReposts:await rows(db,'SELECT post,revision,created FROM reel_reposts WHERE actor=?',id),storyLikes:await rows(db,'SELECT l.story,l.created FROM story_likes l JOIN stories s ON s.id=l.story WHERE l.actor=? AND s.expires>? AND story_visible(?,s.id)',id,now(),id),polls:await pollExport(db,id),statusBubble:await statusOwnExport(db,id),circles:await ownCircles(db,id,{includeUnavailable:true}),postEdits:await postEditExport(env,me),pushDevices:await pushExport(env,me),spotify:await spotifyExport(env,me),relationship:await ownRelationship(db,id),viewReceiptConsent:receiptEnabled(me)?{version:me.receipt_consent_version,at:me.receipt_consent_at}:null,viewedPosts:await rows(db,'SELECT post,viewed_at FROM post_view_receipts WHERE viewer=? AND viewed_at>?',id,now()-30*DAY),viewedStories:await rows(db,'SELECT r.story,r.viewed_at FROM story_view_receipts r JOIN stories s ON s.id=r.story WHERE r.viewer=? AND s.expires>?',id,now()),posts:posts.map(p=>({...p,media:!p.hidden?(p.reel_seconds?'/media/export/reel/'+p.id:p.has_image?'/media/export/post/'+p.id:null):null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,parent_id,reply_depth,body,gif_id,created,hidden,edit_state FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),commentReactions:await rows(db,'SELECT comment,emoji,created FROM comment_reactions WHERE actor=?',id),directMessages:await rows(db,'SELECT id,author,recipient,body,gif_id,created,expires,seen,revision,edited_at,is_reply,is_story_reply,reply_to,reply_revision FROM direct_messages WHERE (author=? OR recipient=?) AND expires>? AND (hidden=0 OR author=?)',id,id,now(),id),directMessagePins:await rows(db,'SELECT p.message,p.created FROM dm_private_pins p JOIN direct_messages m ON m.id=p.message WHERE p.actor=? AND m.expires>? AND m.hidden=0',id,now()),directMessageReactions:await rows(db,'SELECT r.message,r.emoji,r.created FROM dm_reactions r JOIN direct_messages m ON m.id=r.message WHERE r.actor=? AND m.expires>?',id,now()),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),followers:await rows(db,'SELECT actor,created FROM following WHERE target=?',id),followRequests:await rows(db,'SELECT actor,target,created FROM follow_requests WHERE actor=? OR target=?',id,id),connectionCode:await first(db,'SELECT created,expires FROM connection_codes WHERE target=? AND expires>?',id,now()),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,kind,name,email,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account and are restricted to your own media. Expired and hidden media are not available through these links; use the privacy contact if you need other retained information.'});
  }
  if(path.startsWith('/media/export/')&&method==='GET'){const m=path.match(/^\/media\/export\/(avatar|banner|post|story|reel)\/([a-f0-9-]{36})$/);if(!m||!env.BUCKET)return err('Not found.',404);let key;if(m[1]==='avatar'&&m[2]===id)key=me.avatar_key;else if(m[1]==='banner'&&m[2]===id)key=me.banner_key;else if(m[1]==='post')key=(await first(db,'SELECT image_key FROM posts WHERE id=? AND author=? AND hidden=0',m[2],id))?.image_key;else if(m[1]==='story')key=(await first(db,'SELECT image_key FROM stories WHERE id=? AND author=? AND hidden=0 AND expires>?',m[2],id,now()))?.image_key;else if(m[1]==='reel'){key=(await first(db,'SELECT r.object_key FROM reels r JOIN posts p ON p.id=r.post WHERE r.post=? AND p.author=? AND p.hidden=0',m[2],id))?.object_key;if(key&&await limited(db,id,'reel-export',20))return err('Please wait before downloading more clips.',429);}if(!key)return err('Not found.',404);const o=await env.BUCKET.get(key);if(!o)return err('Not found.',404);return new Response(o.body,{headers:{...headers,'content-type':m[1]==='reel'?'video/mp4':o.httpMetadata?.contentType||'image/jpeg','cache-control':'private, no-store','content-disposition':'attachment'}});}
  if(!['/api/account','/api/safety'].includes(path)&&!path.startsWith('/api/appeal/')&&!accepted(me)){
@@ -693,9 +703,9 @@ export async function handler(request,env,identity=null){
  if(path==='/api/reels'&&method==='GET'){
   const ready=!!(await first(db,'SELECT reels_ready() AS ready'))?.ready&&!env.JOURSTORY_COMMUNITY_PAUSED;
   const control=await first(db,'SELECT enabled,reviewed_at FROM reel_control WHERE slot=1');
-  const own=await rows(db,'SELECT p.id,p.body,p.created,p.hidden,r.seconds FROM reels r JOIN posts p ON p.id=r.post WHERE p.author=? ORDER BY p.created DESC',id);
+  const own=await rows(db,'SELECT p.id,p.body,p.created,p.hidden,r.seconds,r.repost_allowed FROM reels r JOIN posts p ON p.id=r.post WHERE p.author=? ORDER BY p.created DESC',id);
   const offset=Math.max(0,Math.min(reelLimits.globalCount,Number(url.searchParams.get('offset'))||0));
-  return json({available:ready,enabled:!!control?.enabled,limits:reelLimits,own,posts:ready?await postRows(db,id,'AND EXISTS(SELECT 1 FROM reels WHERE post=p.id)',[],offset):[]});
+  return json({available:ready,enabled:!!control?.enabled,limits:reelLimits,own,posts:ready?await postRows(db,id,'AND EXISTS(SELECT 1 FROM reels WHERE post=p.id)',[],offset,'reels'):[]});
  }
  if(path==='/api/reels/owner'&&method==='POST'&&admin){
   const d=await body(request);
@@ -720,8 +730,29 @@ export async function handler(request,env,identity=null){
   if(Number(totals.bytes)+clip.bytes.length>reelLimits.storageBytes)return err('Private clip storage is full; remove unused clips and wait for cleanup.',507);
   const postId=uid(),key='reels/'+postId;
   await env.BUCKET.put(key,clip.bytes,{httpMetadata:{contentType:'video/mp4'}});
-  try{await run(db,'INSERT INTO posts(id,author,body,alt,created,audience) VALUES(?,?,?,?,?,?)',postId,id,text,alt,now(),'followers');await run(db,'INSERT INTO reels(post,object_key,bytes,seconds) VALUES(?,?,?,?)',postId,key,clip.bytes.length,clip.seconds)}catch(error){try{await env.BUCKET.delete(key)}catch{}throw error}
+  try{await run(db,'INSERT INTO posts(id,author,body,alt,created,audience) VALUES(?,?,?,?,?,?)',postId,id,text,alt,now(),'followers');await run(db,'INSERT INTO reels(post,object_key,bytes,seconds,repost_allowed) VALUES(?,?,?,?,?)',postId,key,clip.bytes.length,clip.seconds,d.repostAllowed===true)}catch(error){try{await env.BUCKET.delete(key)}catch{}throw error}
   return json({id:postId},201);
+ }
+ const repostRoute=path.match(/^\/api\/reels\/([a-f0-9-]{36})\/(repost|repost-permission)$/);
+ if(repostRoute&&method==='POST'){
+  const [,pid,action]=repostRoute,d=await body(request);
+  if(typeof d.active!=='boolean')return err('Choose a repost setting.');
+  if(action==='repost'&&!d.active){await run(db,'DELETE FROM reel_reposts WHERE post=? AND actor=?',pid,id);return json({reposted:false});}
+  const original=await first(db,'SELECT p.author FROM posts p JOIN reels r ON r.post=p.id WHERE p.id=? AND (p.author=? OR post_visible(?,p.id))',pid,id,id);
+  if(!original)return err('Clip unavailable.',404);
+  await lockPair(db,id,original.author);
+  const reel=await first(db,'SELECT p.*,r.repost_allowed FROM posts p JOIN reels r ON r.post=p.id WHERE p.id=? FOR UPDATE OF p,r',pid);
+  if(!reel)return err('Clip unavailable.',404);
+  if(action==='repost-permission'){
+   if(reel.author!==id)return err('Only the original creator can change repost permission.',403);
+   if(d.active&&(d.reviewed!==true||!await first(db,'SELECT 1 WHERE post_visible(?,?)',id,pid)))return err('Review who can see reposts before enabling them.',403);
+   await run(db,'UPDATE reels SET repost_allowed=? WHERE post=?',d.active,pid);
+   return json({repostAllowed:d.active});
+  }
+  if(reel.author===id||!reel.repost_allowed||d.reviewed!==true||!postRevisionMatches(reel,d.revision)||!await first(db,'SELECT 1 WHERE post_visible(?,?)',id,pid))return err('This clip cannot be reposted. Refresh and check its permission.',409);
+  if(await limited(db,id,'reel-repost',20))return err('Please slow down and try again later.',429);
+  await run(db,'INSERT INTO reel_reposts(post,actor,revision,created) VALUES(?,?,?,?) ON CONFLICT DO NOTHING',pid,id,reel.revision,now());
+  return json({reposted:true});
  }
  if(path.startsWith('/media/reel-report/')&&method==='GET'){
   if(!admin||!env.BUCKET)return err('Not found.',404);
@@ -763,7 +794,9 @@ export async function handler(request,env,identity=null){
  if(path==='/api/feed'&&method==='GET'){
   const mode=url.searchParams.get('mode')||'all', offset=Math.max(0,Math.min(500,Number(url.searchParams.get('offset'))||0));
   const spec=mode==='following'?['AND (p.author=? OR EXISTS(SELECT 1 FROM following f WHERE f.actor=? AND f.target=p.author))',[id,id]]:mode==='saved'?['AND EXISTS(SELECT 1 FROM bookmarks b WHERE b.actor=? AND b.post=p.id)',[id]]:mode==='global'?["AND p.audience='global'",[]]:['',[]];
-  return json({posts:await postRows(db,id,spec[0]+(mode==='saved'?'':' AND NOT EXISTS(SELECT 1 FROM reels WHERE post=p.id)'),spec[1],offset)});
+  const timeline=mode!=='saved'&&mode!=='global';
+  const reelFilter=mode==='saved'?'':timeline?' AND (NOT EXISTS(SELECT 1 FROM reels WHERE post=p.id) OR EXISTS(SELECT 1 FROM reel_reposts q WHERE q.post=p.id AND reel_repost_visible(?,q.actor,p.id)))':' AND NOT EXISTS(SELECT 1 FROM reels WHERE post=p.id)';
+  return json({posts:await postRows(db,id,spec[0]+reelFilter,[...spec[1],...(timeline?[id]:[])],offset,timeline?'home':null)});
  }
  if(path==='/api/explore'&&method==='GET'){
   const q=(url.searchParams.get('q')||'').trim().slice(0,80).replace(/^@/,'');const pattern='%'+q.replace(/[%_]/g,' ')+'%';
@@ -780,7 +813,7 @@ export async function handler(request,env,identity=null){
   const profile=await first(db,'SELECT id,handle,display_name,bio,color,created,profile_gradient,(banner_key IS NOT NULL) AS has_banner,banner_alt,banner_gif,(avatar_key IS NOT NULL) AS has_avatar,(SELECT count(*) FROM following f WHERE f.target=u.id AND member_visible(u.id,f.actor)) AS followers,(SELECT count(*) FROM following f WHERE f.actor=u.id AND member_visible(u.id,f.target)) AS following_count FROM profiles u WHERE id=?',target);
   if(!profile)return err('Profile not found.',404);
   const safe=await profileFor(db,id,profile);
-  return json({profile:safe,statusBubble:await statusFor(db,env,id,target),relationship:await relationshipFor(db,env,id,target),posts:await postRows(db,id,'AND p.author=?',[target])});
+  return json({profile:safe,statusBubble:await statusFor(db,env,id,target),relationship:await relationshipFor(db,env,id,target),posts:await postRows(db,id,'AND (p.author=? OR reel_repost_visible(?,?,p.id))',[target,id,target],0,target)});
  }
  if(path==='/api/relationships'&&method==='GET'){
   const available=await relationshipGate(db,env),own=await ownRelationship(db,id);
