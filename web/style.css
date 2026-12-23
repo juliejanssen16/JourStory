@@ -305,3 +305,18 @@
 .letters-countdown{font-weight:600}.letters-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;padding:.75rem 0}
 .letters-card .dialog-actions{margin-top:auto;flex-wrap:wrap}.letters-card details summary{cursor:pointer}
 @media(max-width:520px){.letters-intro{grid-template-columns:1fr}.letters-intro .primary{width:100%}.letters-card .dialog-actions button{flex:1 1 100%}}
+
+/* JourPlans — private event invitations */
+.plans-list,.plan-detail{display:grid;gap:12px;padding:clamp(12px,3vw,24px)}
+.plans-top{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.plans-top h2{flex:1 1 160px;min-width:0;margin:0;overflow-wrap:anywhere}
+.plans-item{display:grid;text-align:left;gap:5px;width:100%;padding:14px;border:1px solid var(--edge);background:var(--soft2);color:var(--ink);border-radius:14px;min-height:44px}
+.plans-item span,.plans-item small,.plan-date small{color:var(--muted)}
+.plan-date,.plan-notes{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.plan-date small{display:block}
+.plan-countdown{width:fit-content;padding:6px 12px;border-radius:20px;background:var(--soft);color:var(--rose-dark);font-weight:700}
+.plan-rsvp{display:flex;gap:8px;flex-wrap:wrap}.plan-rsvp button{min-height:44px}
+.plan-discussion{border-top:1px solid var(--edge);padding-top:16px;min-width:0}
+.plan-thread{max-height:450px;overflow:auto;display:grid;gap:8px}
+.plan-thread article{padding:10px 12px;background:var(--soft2);border:1px solid var(--edge);border-radius:12px;min-width:0}
+.plan-thread article p{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.plan-thread article small{color:var(--muted)}

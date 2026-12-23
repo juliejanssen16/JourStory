@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
+const code=fs.readFileSync('web/plans-ui.js','utf8');
+const state={view:'plans',seq:4,me:{id:'host'}},main={innerHTML:'',querySelectorAll:()=>[]};
+const now=Date.now(),j={id:'p',creator:'host',title:'<Coffee>',notes:'No address',timezone:'Europe/Amsterdam',starts:now+86400000,revision:1,rsvp:'yes'};
+const detail={plan:j,members:[{id:'host',display_name:'Host',handle:'host',rsvp:'yes'}],messages:[{id:'m',author:'host',body:'<script>',created:now,handle:'host'}]};
+let mode='normal';const ctx={state,main,e:v=>String(v).replaceAll('<','&lt;').replaceAll('>','&gt;'),head:(a,b,c)=>a+b+c,privacySharingCheck:()=>'<input name="privacyReviewed">',api:async(path)=>{if(mode==='navigate')state.view='world';return path==='/plans'?{plans:[j],peers:[]}:detail},setInterval:()=>1,clearInterval:()=>{}};
+vm.createContext(ctx);vm.runInContext(code+'\n;globalThis.view=plansView;globalThis.details=planDetailsMarkup;globalThis.list=plansListMarkup;globalThis.count=planCountdown;globalThis.select=x=>plansSelected=x;globalThis.input=planLocalInput;',ctx);
+await ctx.view(4);assert.match(main.innerHTML,/data-view="world"/);assert.match(main.innerHTML,/&lt;Coffee&gt;/);assert.match(main.innerHTML,/My plans & invitations/);
+ctx.select('p');await ctx.view(4);assert.match(main.innerHTML,/data-action="plan-edit"/);assert.match(main.innerHTML,/Private discussion/);assert.match(main.innerHTML,/&lt;script&gt;/);
+const invited={...detail,plan:{...j,creator:'other',rsvp:'pending'}};assert.match(ctx.details(invited),/data-rsvp="yes"/);assert.match(ctx.details(invited),/data-rsvp="maybe"/);assert.match(ctx.details(invited),/data-rsvp="no"/);assert.doesNotMatch(ctx.details(invited),/plan-message-form/);
+assert.match(ctx.details({...invited,plan:{...invited.plan,rsvp:'maybe'}}),/plan-message-form/);assert.doesNotMatch(ctx.details({...detail,plan:{...j,cancelled:now}}),/plan-message-form/);
+assert.match(ctx.count(now+86400000),/1d/);assert.match(ctx.count(now-100000),/passed/);assert.match(ctx.input(now),/^\d{4}-\d\d-\d\dT\d\d:\d\d$/);
+mode='navigate';main.innerHTML='world';await ctx.view(4);assert.equal(main.innerHTML,'world');
+assert.match(code,/data-action="plan-create"/);assert.match(code,/resets everyone else’s RSVP/);assert.match(code,/token===plansLoadToken/);assert.match(code,/No blocked pair/);
+console.log('Verified dedicated private plan page, hub navigation, escaped event data and messages, dates/countdown, RSVP/discussion gating and stale navigation protection.');
