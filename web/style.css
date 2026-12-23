@@ -292,3 +292,16 @@
 .global-hype .hype-score{min-width:2ch;text-align:center;font-size:.88rem;font-weight:750;font-variant-numeric:tabular-nums}
 .global-hype-note{margin:8px 0 12px;line-height:1.45}
 @media(max-width:500px){.post-actions:has(.global-hype){flex-wrap:wrap}.post-actions .global-hype{margin-left:0}}
+
+/* Open When letters */
+.letters-intro{display:grid;grid-template-columns:1fr auto;align-items:start;gap:1rem;margin-bottom:1.75rem}
+.letters-intro details{grid-column:1/-1}.letters-intro p{line-height:1.6}
+.letters-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:1rem;margin:1rem 0 2rem}
+.letters-card{min-width:0;display:flex;flex-direction:column;gap:.75rem;overflow-wrap:anywhere}
+.letters-card p,.letters-card h3{margin:0}.letters-card-top{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap}
+.letters-card-top>div{flex:1;min-width:0}.letters-icon{font-size:1.8rem;line-height:1.2}
+.letters-badge{border:1px solid currentColor;border-radius:999px;padding:.3rem .6rem;font-size:.75rem}
+.letters-seal{border:1px dashed currentColor;border-radius:14px;padding:1rem;text-align:center;opacity:.8}
+.letters-countdown{font-weight:600}.letters-body{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7;padding:.75rem 0}
+.letters-card .dialog-actions{margin-top:auto;flex-wrap:wrap}.letters-card details summary{cursor:pointer}
+@media(max-width:520px){.letters-intro{grid-template-columns:1fr}.letters-intro .primary{width:100%}.letters-card .dialog-actions button{flex:1 1 100%}}

@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import fs from 'node:fs';
+const e=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+const ctx={e,state:{me:{id:'b'}},Date,Intl};vm.createContext(ctx);vm.runInContext(fs.readFileSync('web/letters-ui.js','utf8'),ctx);
+const now=Date.now(),l={id:'one',author:'a',recipient:'b',display_name:'<friend>',handle:'test',body:null,unlock_at:now+86400000,expires:now+31*86400000};
+let html=ctx.lettersMarkup({available:true,peers:[],letters:[l],serverNow:now});assert.match(html,/letter is sealed/);assert.match(html,/Decline letter/);assert.doesNotMatch(html,/Report|Edit letter|Read letter/);assert.match(html,/&lt;friend&gt;/);
+html=ctx.lettersMarkup({available:true,peers:[],letters:[{...l,body:'<script>',unlock_at:now-1000}],serverNow:now});assert.match(html,/Read letter/);assert.match(html,/&lt;script&gt;/);assert.match(html,/letter-report/);assert.doesNotMatch(html,/Decline letter/);
+ctx.state.me.id='a';html=ctx.lettersMarkup({available:true,peers:[],letters:[{...l,body:'Secret'}],serverNow:now});assert.match(html,/Preview your sealed letter/);assert.match(html,/Edit letter/);assert.match(html,/Cancel letter/);assert.doesNotMatch(html,/letter-report/);
+assert.match(ctx.lettersMarkup({available:false}),/Letters are unavailable/);
+console.log('Verified sealed UI, escaped words and names, recipient decline/report, author preview/edit/cancel, and disabled safety UI.');

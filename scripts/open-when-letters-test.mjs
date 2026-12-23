@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import {handler} from '../supabase/functions/jourstory/core.js';
+import {letterCleanup} from '../supabase/functions/jourstory/open-when-letters.js';
+import {makeEnv} from './postgres-test-env.mjs';
+const env=await makeEnv(),version='2026-12-22-safety-5',terms={version,ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,privacyReviewed:true};
+async function req(path,actor=null,method='GET',data){const r=await handler(new Request('https://jourstory.test'+path,{method,headers:method==='GET'?{}:{'content-type':'application/json','x-jourstory':'1','origin':'https://jourstory.test'},body:method==='GET'?undefined:JSON.stringify(data)}),env,actor?{id:actor,email:actor==='a'?'owner@example.test':actor+'@example.test',emailConfirmed:true}:null);return {status:r.status,d:await r.json()}}
+const ok=async(...args)=>{const r=await req(...args);assert.ok(r.status<300,JSON.stringify(r));return r.d};
+const create=async(actor)=>(await ok('/api/profile',actor,'POST',{handle:'letter_'+actor,display_name:'Test '+actor,...terms})).profile;
+const a=await create('a'),b=await create('b'),c=await create('c'),d=await create('d'),day=86400000;
+async function follow(from,to,source,target){const code=(await ok('/api/connection-code',to,'POST',{action:'generate'})).code;await ok('/api/follow/'+target.id,from,'POST',{active:true,code});await ok('/api/connection/'+source.id,to,'POST',{action:'approve'});}
+for(const [x,y,p,q] of [['a','b',a,b],['b','a',b,a],['a','c',a,c],['c','a',c,a]])await follow(x,y,p,q);
+assert.equal((await ok('/api/letters','a')).available,false);
+await env.pg.query("UPDATE signup_control SET mode='invite',controller_reviewed_at=1,controller_review_version=policy_version,safety_checked_at=$1 WHERE slot=1",[Date.now()]);
+await ok('/api/dm/owner','a','POST',{enabled:true,reviewed:true,monitor:true,knownAdults:true});
+for(const actor of ['a','b','d'])await ok('/api/dm/preference',actor,'POST',{enabled:true,reviewed:true});
+const draft={recipient:b.id,text:'Secret lovely birthday note',unlockAt:Date.now()+day,privacyReviewed:true,recipientConfirmed:true};
+assert.equal((await req('/api/letters','a','POST',{...draft,recipient:c.id})).status,404);
+assert.equal((await req('/api/letters','a','POST',{...draft,recipient:d.id})).status,404);
+assert.equal((await req('/api/letters','a','POST',{...draft,recipient:a.id})).status,400);
+assert.equal((await req('/api/letters','a','POST',{...draft,unlockAt:Date.now()-day})).status,400);
+assert.equal((await req('/api/letters','a','POST',{...draft,unlockAt:Date.now()+91*day})).status,400);
+assert.equal((await req('/api/letters','a','POST',{...draft,text:'https://example.nl'})).status,400);
+assert.equal((await req('/api/letters','a','POST',{...draft,privacyReviewed:false})).status,400);
+assert.equal((await req('/api/letters',null)).status,401);
+const make=async()=> (await ok('/api/letters','a','POST',draft)).id;
+const lid=await make(),path='/api/letters/'+lid;
+let got=await ok('/api/letters','a');assert.equal(got.letters.find(l=>l.id===lid).body,draft.text);
+got=await ok('/api/letters','b');assert.equal(got.letters.find(l=>l.id===lid).body,null);assert.ok(!JSON.stringify(got).includes(draft.text));assert.equal((await ok('/api/export','b')).openWhenLetters.find(l=>l.id===lid).body,null);assert.equal((await ok('/api/export','a')).openWhenLetters.find(l=>l.id===lid).body,draft.text);
+assert.equal((await ok('/api/letters','d')).letters.length,0);assert.equal((await ok('/api/export','d')).openWhenLetters.length,0);
+assert.equal((await req(path,'d','DELETE',{confirm:true})).status,404);assert.equal((await req(path,'b','POST',{...draft,updated:got.letters[0].updated})).status,403);assert.equal((await req('/api/report','b','POST',{type:'letter',target:lid,reason:'Synthetic report'})).status,404);
+const edited={...draft,text:'Edited sealed note',updated:got.letters[0].updated,unlockAt:Date.now()+2*day};await ok(path,'a','POST',edited);assert.equal((await req(path,'a','POST',edited)).status,409);
+assert.ok(!JSON.stringify(await ok('/api/letters','b')).includes(edited.text));
+const decline=await make();await ok('/api/letters/'+decline,'b','DELETE',{confirm:true});assert.ok(!(await ok('/api/letters','a')).letters.some(x=>x.id===decline));
+const cancelled=await make();await ok('/api/letters/'+cancelled,'a','DELETE',{confirm:true});assert.ok(!(await ok('/api/letters','b')).letters.some(x=>x.id===cancelled));
+// Controlled fixture time transition. No production data.
+await env.pg.query('UPDATE open_when_letters SET created=$1,unlock_at=$2,expires=$3 WHERE id=$4',[Date.now()-day,Date.now()-1000,Date.now()-1000+30*day,lid]);
+got=await ok('/api/letters','b');assert.equal(got.letters.find(x=>x.id===lid).body,edited.text);assert.equal((await ok('/api/export','b')).openWhenLetters.find(x=>x.id===lid).body,edited.text);
+assert.equal((await req(path,'a','POST',{...edited,updated:got.letters[0].updated})).status,403);assert.equal((await req('/api/report','d','POST',{type:'letter',target:lid,reason:'Synthetic report'})).status,404);
+await ok('/api/report','b','POST',{type:'letter',target:lid,reason:'Synthetic report'});const report=(await ok('/api/moderation','a')).reports.find(r=>r.target_id===lid);assert.equal(report.content,edited.text);
+await ok('/api/moderation/'+report.id,'a','POST',{action:'hide',reason:'Synthetic moderation',basis:'Test rule'});assert.equal((await ok('/api/letters','b')).letters.length,0);assert.equal((await ok('/api/export','b')).openWhenLetters.length,0);
+assert.ok((await ok('/api/safety','a')).actions.some(x=>x.target_id===lid&&x.target_type==='letter'));
+const expired=await make();const t=Date.now()-31*day;
+await env.pg.query('UPDATE open_when_letters SET created=$1,unlock_at=$2,expires=$3 WHERE id=$4',[t-day,t,t+30*day,expired]);assert.ok(!(await ok('/api/letters','b')).letters.some(x=>x.id===expired));await letterCleanup(env);assert.equal((await env.pg.query('SELECT count(*) AS n FROM open_when_letters WHERE id=$1',[expired])).rows[0].n,0);
+const revoked=await make();await ok('/api/block/'+a.id,'b','POST',{active:true});assert.equal((await env.pg.query('SELECT count(*) AS n FROM open_when_letters WHERE id=$1',[revoked])).rows[0].n,0);assert.equal((await ok('/api/moderation','a')).reports.find(r=>r.target_id===lid).content,edited.text);
+await env.pg.query('UPDATE signup_control SET safety_checked_at=$1 WHERE slot=1',[Date.now()-2*day]);assert.equal((await ok('/api/letters','a')).available,false);
+const r=(await env.pg.query("SELECT relrowsecurity,has_table_privilege('anon','jourstory.open_when_letters','SELECT') AS anon_access,has_table_privilege('authenticated','jourstory.open_when_letters','SELECT') AS auth_access FROM pg_class WHERE oid='jourstory.open_when_letters'::regclass")).rows[0];assert.deepEqual(r,{relrowsecurity:true,anon_access:false,auth_access:false});
+await env.pg.close();console.log('Verified sealed recipient and export redaction, mutual/DM/safety gates, dates, author preview/edit/cancel, recipient decline, hidden/expired content, report moderation/evidence, block revocation and RLS.');
