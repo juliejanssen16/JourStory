@@ -1,0 +1,119 @@
+/* App chrome themes. Personal avatar palettes, uploaded images and profile gradients
+   are intentionally independent of these settings. */
+:root {
+ --theme-focus:#aa4978; --theme-accent-text:#84345c; --theme-button:#ad4779; --theme-button-hover:#84345c;
+ --theme-danger:#a03952; --theme-danger-bg:#fff2f5; --theme-danger-edge:#efc6d1;
+ --theme-highlight:#fff2d6; --theme-highlight-text:#78501c; --theme-scroll:#d9bacb;
+ --theme-decoration:#eee8fa; --theme-text-on-accent:#fff;
+ --theme-overlay:#40252f65; --theme-toast:#49323f; --theme-toast-text:#fff;
+}
+:root[data-theme=white] {
+ --bg:#f7f8fa; --card:#fff; --ink:#242a33; --muted:#505d6b; --edge:#dbe0e6;
+ --rose:#4c5f78; --rose-dark:#33485e; --soft:#e7edf4; --soft2:#f0f3f7; --lav:#e8edf1;
+ --theme-focus:#405d7c; --theme-accent-text:#33485e; --theme-button:#4c5f78; --theme-button-hover:#33485e;
+ --theme-decoration:#e3eaf3; --theme-scroll:#b8c5d3; --shadow:0 12px 35px #26344610;
+}
+:root[data-theme=dark] {
+ color-scheme:dark; --bg:#201d25; --card:#292530; --ink:#f4eef5; --muted:#c0b4c6; --edge:#4d4355;
+ --rose:#a14976; --rose-dark:#f3b1d0; --soft:#493447; --soft2:#362b3b; --lav:#3a334d;
+ --theme-focus:#f3b1d0; --theme-accent-text:#f3b1d0; --theme-button:#a14976; --theme-button-hover:#87355f;
+ --theme-decoration:#373044; --theme-scroll:#85748b; --shadow:0 12px 35px #00000028;
+ --theme-danger:#ffbbc9; --theme-danger-bg:#492e3b; --theme-danger-edge:#9d5d71;
+ --theme-highlight:#45371f; --theme-highlight-text:#f9da9c; --theme-overlay:#0c0914a0;
+ --theme-toast:#f4e3ef; --theme-toast-text:#362739;
+}
+:root[data-theme=lavender] {
+ --bg:#f8f6fc; --card:#fff; --ink:#362b48; --muted:#60566d; --edge:#e0d9eb;
+ --rose:#7650a1; --rose-dark:#5c367e; --soft:#eee6fa; --soft2:#f6f1fc; --lav:#ebe3f8;
+ --theme-focus:#6a4692; --theme-accent-text:#5c367e; --theme-button:#7650a1; --theme-button-hover:#5c367e;
+ --theme-decoration:#ece6f9; --theme-scroll:#c9b8de; --shadow:0 12px 35px #5d428010;
+}
+:root[data-theme=mint] {
+ --bg:#f3f9f6; --card:#fff; --ink:#243a31; --muted:#4e675b; --edge:#d4e4dc;
+ --rose:#336c54; --rose-dark:#245541; --soft:#dfefe6; --soft2:#edf7f0; --lav:#e9f2ef;
+ --theme-focus:#28694d; --theme-accent-text:#245541; --theme-button:#336c54; --theme-button-hover:#245541;
+ --theme-decoration:#e1f1ea; --theme-scroll:#aacbb9; --shadow:0 12px 35px #336a5210;
+}
+:root[data-theme=peach] {
+ --bg:#fcf8f4; --card:#fff; --ink:#443229; --muted:#6d5a50; --edge:#e9dfd6;
+ --rose:#a24d31; --rose-dark:#813821; --soft:#f7e4d8; --soft2:#fcf1e8; --lav:#f3e7e2;
+ --theme-focus:#9b4b30; --theme-accent-text:#813821; --theme-button:#a24d31; --theme-button-hover:#813821;
+ --theme-decoration:#f5e8df; --theme-scroll:#dbbba9; --shadow:0 12px 35px #784b3610;
+}
+:root[data-theme=blue] {
+ --bg:#f3f7fc; --card:#fff; --ink:#2a384b; --muted:#50647c; --edge:#d7e3ef;
+ --rose:#376ca1; --rose-dark:#254f7d; --soft:#e3edf8; --soft2:#eff6fc; --lav:#e8ecf7;
+ --theme-focus:#30689e; --theme-accent-text:#254f7d; --theme-button:#376ca1; --theme-button-hover:#254f7d;
+ --theme-decoration:#e7eefb; --theme-scroll:#b1c9e2; --shadow:0 12px 35px #355f8e10;
+}
+/* Low stimulation remains available and reduces decorative colour rather than
+   unexpectedly switching the selected appearance back to Pink or white. */
+:root[data-theme]:not([data-theme=pink]) body.comfort {
+ --bg:inherit; --soft:inherit; --rose:inherit; --rose-dark:inherit; --soft2:inherit; --edge:inherit;
+}
+:root[data-theme] body.comfort .hero {background:var(--soft2)}
+:root[data-theme] body.comfort .side-welcome {background:var(--card)}
+:root[data-theme] body.comfort .hero-art {display:none}
+/* Theme controls share a stable, previewable palette, including when another
+   theme is selected. Inputs remain native keyboard-accessible radio controls. */
+.theme-settings fieldset {border:0;min-width:0;padding:0;margin:0}
+.theme-settings legend {font-size:1.16rem;font-weight:750;margin:0 0 7px}
+.theme-settings p {font-size:.87rem}
+.theme-options {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:9px;margin:15px 0}
+.theme-choice {display:grid;grid-template-columns:20px 46px minmax(0,1fr);align-items:center;gap:8px;cursor:pointer;padding:12px 9px;border:1px solid var(--edge);background:var(--card);border-radius:14px;min-height:74px}
+.theme-choice:has(input:checked) {background:var(--soft2);border-color:var(--theme-focus);box-shadow:inset 0 0 0 1px var(--theme-focus)}
+.theme-choice:has(input:focus-visible) {outline:2px solid var(--theme-focus);outline-offset:3px}
+.theme-choice input {accent-color:var(--theme-button);width:18px;height:18px;margin:0}
+.theme-label {min-width:0;overflow-wrap:anywhere;line-height:1.4}
+.theme-label strong,.theme-label small {display:block}
+.theme-label small {color:var(--muted);font-size:.72rem}
+.theme-swatch {display:grid;grid-template-columns:repeat(2,1fr);overflow:hidden;border:1px solid var(--theme-scroll);border-radius:9px;height:35px;background:var(--sample-bg,#fcf8fa);padding:4px;gap:3px}
+.theme-swatch i {border-radius:5px;background:var(--sample-soft,#f7e6ef)}
+.theme-swatch i+ i {background:var(--sample-accent,#ad4779)}
+[data-theme-preview=white] {--sample-bg:#fff;--sample-soft:#e7edf4;--sample-accent:#4c5f78}
+[data-theme-preview=dark] {--sample-bg:#201d25;--sample-soft:#493447;--sample-accent:#a14976}
+[data-theme-preview=lavender] {--sample-bg:#f8f6fc;--sample-soft:#eee6fa;--sample-accent:#7650a1}
+[data-theme-preview=mint] {--sample-bg:#f3f9f6;--sample-soft:#dfefe6;--sample-accent:#336c54}
+[data-theme-preview=peach] {--sample-bg:#fcf8f4;--sample-soft:#f7e4d8;--sample-accent:#a24d31}
+[data-theme-preview=blue] {--sample-bg:#f3f7fc;--sample-soft:#e3edf8;--sample-accent:#376ca1}
+/* Existing fixed pink chrome colours become semantic colours on alternative
+   themes; video controls remain high-contrast against their dark media. */
+html[data-theme]:not([data-theme=pink]) {background:var(--bg);scrollbar-color:var(--theme-scroll) transparent}
+html[data-theme]:not([data-theme=pink]) body {background:var(--bg);color:var(--ink);-webkit-tap-highlight-color:transparent}
+html[data-theme]:not([data-theme=pink]) :is(a,button,input,textarea,select):focus-visible {outline-color:var(--theme-focus)}
+html[data-theme]:not([data-theme=pink]) :is(input[type=checkbox],input[type=radio]) {accent-color:var(--theme-button)}
+html[data-theme]:not([data-theme=pink]) :is(.skip,.nav-item:hover,.left-profile,.photo-preview .icon-btn,.field input,.field textarea,.field select,.search-input,.tabs button.active,.legal-toc button,.cookie-pill,.cookie-quick,.audience-picker select,.audience-person,.appearance-section select,.side-person .follow-mini.follow-control:hover,.gif-option,.gif-play,.emoji-option,.poll-option) {background:var(--card)}
+html[data-theme]:not([data-theme=pink]) :is(.nav-item,.post-actions button,.right .tiny,.mobile-footer) {color:var(--muted)}
+html[data-theme]:not([data-theme=pink]) :is(.space-label,.side-label,.eyebrow,.side-welcome h2 em,.right .rules b,.hero h2 em,.beta,.empty .empty-icon,.prompt-grid button,.coffee-link,.poll-composer legend,.poll-label,.profile-pin-badge) {color:var(--theme-accent-text)}
+html[data-theme]:not([data-theme=pink]) :is(.compose-main label,.notice-box,.poll-composer,.poll-card,.poll-option) {color:var(--ink)}
+html[data-theme]:not([data-theme=pink]) :is(.side-person,.post-actions,.comments,.beta,.hero,.tabs,.prompt-grid button,.notice-box,.cookie-actions button,.coffee-link,.poll-option,.group-roster li,.group-picker,.story-social) {border-color:var(--edge)}
+html[data-theme]:not([data-theme=pink]) .side-welcome {background:linear-gradient(155deg,var(--card),var(--soft2))}
+html[data-theme]:not([data-theme=pink]) .hero {background:linear-gradient(115deg,var(--soft),var(--card) 68%,var(--theme-decoration))}
+html[data-theme]:not([data-theme=pink]) .hero-art {filter:grayscale(.8)}
+html[data-theme]:not([data-theme=pink]) :is(.beta,.empty .empty-icon,.tabs,.profile-pin-badge,.poll-fill,.prompt-grid button:hover) {background:var(--soft)}
+html[data-theme]:not([data-theme=pink]) :is(.prompt-grid button,.notification.unread,.notice-box,.cookie-actions button,.coffee-link,.poll-composer,.poll-card,.story-likers li,.spotify-panel,.spotify-profile,.post-photo,.reel-media) {background:var(--soft2)}
+html[data-theme]:not([data-theme=pink]) :is(.cookie-actions button:hover,.cookie-actions button:focus-visible,.coffee-link:hover) {background:var(--soft)}
+html[data-theme]:not([data-theme=pink]) :is(.coffee-link:hover,.gif-option:hover,.emoji-option:hover,.emoji-option:focus-visible,.poll-option.selected) {border-color:var(--theme-focus)}
+html[data-theme]:not([data-theme=pink]) .primary {background:var(--theme-button);color:var(--theme-text-on-accent);box-shadow:var(--shadow)}
+html[data-theme]:not([data-theme=pink]) .primary:hover {background:var(--theme-button-hover)}
+html[data-theme]:not([data-theme=pink]) .nav-item.active {color:var(--theme-accent-text)}
+html[data-theme]:not([data-theme=pink]) :is(.post-actions button.selected,.story-social-actions button.selected,.reel-repost-row .selected,.collection-row .selected) {color:var(--theme-accent-text)}
+html[data-theme]:not([data-theme=pink]) .post-actions button.selected svg {fill:var(--soft);stroke:var(--theme-accent-text)}
+html[data-theme]:not([data-theme=pink]) :is(.story-social-actions button.selected,.reel-repost-row .selected,.collection-row .selected) {background:var(--soft);border-color:var(--theme-focus)}
+html[data-theme]:not([data-theme=pink]) :is(.danger,.error-text) {color:var(--theme-danger)}
+html[data-theme]:not([data-theme=pink]) .danger-button {background:var(--theme-danger-bg);color:var(--theme-danger);border-color:var(--theme-danger-edge)}
+html[data-theme]:not([data-theme=pink]) :is(.story-highlight-label,.story-highlight-badge) {background:var(--theme-highlight);color:var(--theme-highlight-text)}
+html[data-theme]:not([data-theme=pink]) .story-highlight-badge {border-color:var(--card)}
+html[data-theme]:not([data-theme=pink]) .story-plus {background:var(--theme-button);border-color:var(--card)}
+html[data-theme]:not([data-theme=pink]) :is(.avatar.large,.story-ring .avatar) {border-color:var(--card)}
+html[data-theme]:not([data-theme=pink]) .story-ring:not(.highlighted) {background:linear-gradient(145deg,var(--theme-scroll),var(--theme-decoration))}
+html[data-theme]:not([data-theme=pink]) :is(.loading-dot,.spotify-live-dot) {background:var(--theme-button)}
+html[data-theme]:not([data-theme=pink]) .profile-cover:not(.custom-cover) {background:linear-gradient(125deg,var(--soft),var(--theme-decoration))}
+html[data-theme]:not([data-theme=pink]) .reel-placeholder {background:linear-gradient(150deg,var(--soft),var(--theme-decoration))}
+html[data-theme]:not([data-theme=pink]) dialog {background:var(--card);box-shadow:0 26px 90px var(--theme-overlay)}
+html[data-theme]:not([data-theme=pink]) dialog::backdrop {background:var(--theme-overlay)}
+html[data-theme]:not([data-theme=pink]) .toast {background:var(--theme-toast);color:var(--theme-toast-text)}
+html[data-theme]:not([data-theme=pink]) :is(.mobile-header,#mobile-nav) {background:var(--card)}
+html[data-theme]:not([data-theme=pink]) :is(.story-list,.dm-thread,dialog,#mobile-nav) {scrollbar-color:var(--theme-scroll) transparent}
+html[data-theme]:not([data-theme=pink]) :is(.story-list,.dm-thread,dialog,#mobile-nav)::-webkit-scrollbar-thumb {background:var(--theme-scroll)}
+html[data-theme]:not([data-theme=pink]) .poll-option:focus-visible {outline-color:var(--theme-focus)}

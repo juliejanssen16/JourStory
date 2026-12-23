@@ -4,8 +4,8 @@ const COMFORT_KEY='jourstory-comfort';
 const COOKIE_CHOICE_TTL=180*86400000;
 let cookieChoice=null,cookieLang='en',cookiePersisted=false,cookieReturnFocus=null;
 const COOKIE_COPY={
- en:{heading:'Your privacy comes first',intro:'Choose what JourStory may remember on this device. Both choices let you use every feature.',essential:'Essential storage',essentialCopy:'JourStory uses essential Supabase sign-in and session storage. JourStory honors your privacy choice for 180 days so we do not keep asking.',optional:'Optional comfort settings',optionalCopy:'Allow us to remember whether you prefer low-stimulation mode. No advertising or analytics trackers are included in JourStory.',current:'Current choice',none:'Not chosen (optional storage is off)',necessary:'Essential only',comfort:'Allow comfort settings',reject:'Use essential only',accept:'Allow comfort settings',details:'Change your choice any time using Cookie choices in Settings or the footer. Keep me signed in is a separate, optional choice at sign-in; sign out to clear it.',temporary:'Your browser could not save the choice. It applies for this visit only.',saved:'Your privacy choice is saved on this device.',cleared:'Optional comfort saving is off.'},
- nl:{heading:'Jouw privacy staat voorop',intro:'Kies wat JourStory op dit apparaat mag onthouden. Alle functies blijven bij beide keuzes beschikbaar.',essential:'Noodzakelijke opslag',essentialCopy:'JourStory gebruikt noodzakelijke aanmeld- en sessieopslag van Supabase. JourStory respecteert jouw privacykeuze 180 dagen zodat we het niet steeds opnieuw vragen.',optional:'Optionele comfortinstellingen',optionalCopy:'Sta toe dat JourStory onthoudt of je de prikkelarme modus prettig vindt. JourStory bevat geen reclame- of analysetrackers.',current:'Huidige keuze',none:'Nog niet gekozen (optionele opslag staat uit)',necessary:'Alleen noodzakelijk',comfort:'Comfortinstellingen toestaan',reject:'Alleen noodzakelijk',accept:'Comfortinstellingen toestaan',details:'Wijzig je keuze op elk moment via Cookiekeuzes in Instellingen of de voettekst. Aangemeld blijven is een aparte, optionele keuze bij het inloggen; log uit om deze te wissen.',temporary:'Je browser kon de keuze niet opslaan. Deze geldt alleen voor dit bezoek.',saved:'Je privacykeuze is op dit apparaat opgeslagen.',cleared:'Optionele comfortopslag staat uit.'}
+ en:{heading:'Your privacy comes first',intro:'Choose what JourStory may remember on this device. Both choices let you use every feature.',essential:'Essential storage',essentialCopy:'JourStory uses essential Supabase sign-in and session storage. JourStory honors your privacy choice for 180 days so we do not keep asking.',optional:'Optional comfort settings',optionalCopy:'Allow us to remember your preferred appearance theme and low-stimulation mode. No advertising or analytics trackers are included in JourStory.',current:'Current choice',none:'Not chosen (optional storage is off)',necessary:'Essential only',comfort:'Allow comfort settings',reject:'Use essential only',accept:'Allow comfort settings',details:'Change your choice any time using Cookie choices in Settings or the footer. Keep me signed in is a separate, optional choice at sign-in; sign out to clear it.',temporary:'Your browser could not save the choice. It applies for this visit only.',saved:'Your privacy choice is saved on this device.',cleared:'Optional comfort saving is off.'},
+ nl:{heading:'Jouw privacy staat voorop',intro:'Kies wat JourStory op dit apparaat mag onthouden. Alle functies blijven bij beide keuzes beschikbaar.',essential:'Noodzakelijke opslag',essentialCopy:'JourStory gebruikt noodzakelijke aanmeld- en sessieopslag van Supabase. JourStory respecteert jouw privacykeuze 180 dagen zodat we het niet steeds opnieuw vragen.',optional:'Optionele comfortinstellingen',optionalCopy:'Sta toe dat JourStory je gekozen weergavethema en voorkeur voor de prikkelarme modus onthoudt. JourStory bevat geen reclame- of analysetrackers.',current:'Huidige keuze',none:'Nog niet gekozen (optionele opslag staat uit)',necessary:'Alleen noodzakelijk',comfort:'Comfortinstellingen toestaan',reject:'Alleen noodzakelijk',accept:'Comfortinstellingen toestaan',details:'Wijzig je keuze op elk moment via Cookiekeuzes in Instellingen of de voettekst. Aangemeld blijven is een aparte, optionele keuze bij het inloggen; log uit om deze te wissen.',temporary:'Je browser kon de keuze niet opslaan. Deze geldt alleen voor dit bezoek.',saved:'Je privacykeuze is op dit apparaat opgeslagen.',cleared:'Optionele comfortopslag staat uit.'}
 };
 function readCookieChoice(){
  try{
@@ -15,7 +15,7 @@ function readCookieChoice(){
  }catch{}
  return null;
 }
-function clearOptionalStorage(){try{localStorage.removeItem(COMFORT_KEY);localStorage.removeItem('jourstory-comfort-consent')}catch{}}
+function clearOptionalStorage(){try{localStorage.removeItem(COMFORT_KEY);localStorage.removeItem('jourstory-comfort-consent');localStorage.removeItem('jourstory-theme-v1')}catch{}}
 function saveComfortPreference(){
  if(cookieChoice!=='comfort'||!cookiePersisted)return;
  try{localStorage.setItem(COMFORT_KEY,document.body.classList.contains('comfort')?'1':'0')}catch{}
@@ -25,7 +25,7 @@ function chooseCookieStorage(choice){
  cookieChoice=choice;cookiePersisted=false;
  if(choice==='necessary')clearOptionalStorage();
  try{localStorage.removeItem(COOKIE_CHOICE_KEY);localStorage.setItem(COOKIE_CHOICE_KEY,JSON.stringify({choice,at:Date.now()}));cookiePersisted=true}catch{clearOptionalStorage()}
- if(choice==='comfort'&&cookiePersisted)saveComfortPreference();
+ if(choice==='comfort'&&cookiePersisted){saveComfortPreference();if(typeof themeSave==='function')themeSave()}
  updateCookieLabels();
  return cookiePersisted;
 }
@@ -51,6 +51,7 @@ function initCookieStorage(){
  if(cookieChoice==='comfort'){
   try{localStorage.removeItem('jourstory-comfort-consent');if(localStorage.getItem(COMFORT_KEY)==='1')document.body.classList.add('comfort')}catch{}
  }else clearOptionalStorage();
+ if(typeof themeInit==='function')themeInit();
  if(!cookieChoice)storageDialog();
 }
 document.addEventListener('click',ev=>{

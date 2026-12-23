@@ -271,3 +271,45 @@ label.sharing-check>input[type=checkbox] {inline-size:20px;block-size:20px;min-i
 .edit-interaction .dialog-actions{display:flex;flex-wrap:wrap;gap:10px}
 .edit-review-explainer p{margin:0}
 @media(max-width:600px){.edit-comparison{grid-template-columns:1fr}.edit-review-heading .secondary,.edit-interaction .dialog-actions button{width:100%}.edit-pending{margin-left:0}}
+
+
+/* One page scroll on larger screens. Side columns are sticky when they fit
+   and naturally travel with the page until their bottom edge fits if taller.
+   No nested sidebar scrollbar; every link remains reachable at high zoom. */
+@media (min-width:651px) {
+  .shell {align-items:start}
+  .left,.right {position:sticky;top:var(--sidebar-top,0px);height:auto;max-height:none;overflow:visible;align-self:start;scrollbar-width:auto}
+  .left {min-height:min(100vh,680px);min-height:min(100dvh,680px);gap:10px;padding-block-start:22px}
+  .right {padding-block-start:22px}
+  .desktop-brand {margin-bottom:8px}
+  .left .nav-item {min-height:44px;padding-block:8px}
+  .left .space-label {padding-block-start:3px}
+  .left .sidebar-footer {margin-top:0;padding-block-end:16px}
+}
+/* Reels use the same document scroller as the timeline, not a second
+   vertically scrolling viewport. Proximity snap never traps a long card. */
+.reel-scroll {height:auto;min-height:0;max-height:none;overflow:visible;scroll-snap-type:none;overscroll-behavior-y:auto;display:grid;grid-auto-rows:auto;padding:0;gap:14px}
+.reel-scroll .post {min-height:0;justify-content:flex-start;scroll-snap-align:start}
+html:has(.reel-scroll) {scroll-snap-type:y proximity}
+@media(min-width:651px) {
+  html:has(.reel-scroll) {scroll-padding-top:78px}
+  .reel-scroll .reel-frame {--reel-height:calc(100vh - 142px);--reel-height:calc(100dvh - 142px)}
+}
+@media(max-width:650px) {
+  .reel-scroll {gap:12px}
+  .reel-scroll .post {min-height:0}
+  .reel-scroll .reel-frame {--reel-height:calc(100vh - 210px);--reel-height:max(180px,calc(100dvh - 210px))}
+}
+@media (prefers-reduced-motion:reduce) {
+  html:has(.reel-scroll) {scroll-snap-type:none}
+}
+html:has(body.comfort .reel-scroll) {scroll-snap-type:none}
+
+/* The previous/next controls live above the video list, so they don't
+   disappear below a long collection of posts. */
+.reel-paging {position:sticky;top:0;z-index:5;justify-content:flex-end;align-items:center;margin:0 0 12px;padding:8px 0;background:var(--bg)}
+@media(max-width:650px){
+  .reel-paging {top:var(--reel-header-height,132px)}
+  html:has(.reel-scroll) {scroll-padding-top:calc(var(--reel-header-height,132px) + 60px)}
+}
+.reel-paging.reel-load-more {position:static;justify-content:center;margin:16px 0;padding:0;background:transparent}

@@ -27,7 +27,7 @@ function reelsView(data){
  const managed=(data.own||[]).length?'<details class="panel reel-own"><summary>Manage my clips · '+data.own.length+'/5</summary>'+data.own.map(p=>'<div class="settings-item"><span>'+e(p.body||'Short clip')+'<small> · '+e(new Date(p.created).toLocaleDateString())+(p.hidden?' · hidden':'')+'</small></span><button type="button" class="danger-button" data-action="reel-delete-own" data-id="'+e(p.id)+'">Delete</button></div>').join('')+'</details>':'';
  main.innerHTML=head('Reels','Little moments in motion.','<div class="reel-head-actions">'+action+'</div>')+
  '<section class="panel reel-intro"><p>Scroll through the approved followers’ clips. Tap a clip to play at its actual aspect ratio. Sound starts muted; you choose when to unmute. Clips loop without another download and unload when offscreen.</p><p class="fineprint">Private clips · up to 60 seconds · 1 GiB shared monthly playback allowance.</p></section>'+managed+
- (!data.available?'<section class="panel"><h2>Short clips aren’t active right now</h2><p>The owner must enable this feature in the reviewed adult beta and keep the daily safety check current. Previously uploaded clips remain private and authors can delete or export them.</p></section>':state.posts.length?'<section class="reel-scroll" tabindex="0" aria-label="Short video feed">'+state.posts.map(p=>postCard(p)).join('')+'</section><div class="reel-paging"><button class="secondary" data-action="reel-prev">↑ Previous</button><button class="secondary" data-action="reel-next">↓ Next</button>'+(state.more?'<button class="secondary" data-action="reel-more">Load more</button>':'')+'</div>':empty('▷','No little clips yet','Share a short video or approve more connections to see their clips.') );
+ (!data.available?'<section class="panel"><h2>Short clips aren’t active right now</h2><p>The owner must enable this feature in the reviewed adult beta and keep the daily safety check current. Previously uploaded clips remain private and authors can delete or export them.</p></section>':state.posts.length?'<div class="reel-paging"><button class="secondary" data-action="reel-prev">↑ Previous</button><button class="secondary" data-action="reel-next">↓ Next</button></div><section class="reel-scroll" aria-label="Short video feed">'+state.posts.map(p=>postCard(p)).join('')+'</section>'+(state.more?'<div class="reel-paging reel-load-more"><button class="secondary" data-action="reel-more">Load more</button></div>':''):empty('▷','No little clips yet','Share a short video or approve more connections to see their clips.') );
  restoreComments();
 }
 async function reelsLoad(seq){const d=await api('/reels');if(seq===state.seq&&state.view==='reels')reelsView(d)}
@@ -112,8 +112,22 @@ async function reelAction(a,b){
  if(a==='reel-disable'){if(!confirm('Pause sharing and viewing of all clips? Stored clips remain private and owners can still delete or export them.'))return;await api('/reels/owner','POST',{enabled:false});dismiss();toast('Short clips paused.');return loadView({quiet:true})}
  if(a==='reel-delete-own'){if(!confirm('Permanently delete this clip and its interactions? Copies already seen or saved cannot be recalled.'))return;await api('/post/'+encodeURIComponent(b.dataset.id),'DELETE');toast('Clip deleted.');return loadView({quiet:true})}
  if(a==='reel-more'){const d=await api('/reels?offset='+state.posts.length);if(!d.available)return loadView({quiet:true});const old=new Set(state.posts.map(x=>x.id));const fresh=d.posts.filter(x=>!old.has(x.id));state.posts.push(...fresh);reelSnapshot.posts=state.posts;reelsView({...reelSnapshot,posts:state.posts,more:d.posts.length===25&&fresh.length>0});return}
- if(a==='reel-prev'||a==='reel-next'){const slot=main.querySelector('.reel-scroll');if(slot)slot.scrollBy({top:(a==='reel-prev'?-1:1)*slot.clientHeight,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});return}
+ if(a==='reel-prev'||a==='reel-next'){reelNavigate(a==='reel-prev'?-1:1);return}
 }
 document.addEventListener('visibilitychange',()=>{if(document.hidden)reelStop()});
 document.addEventListener('click',ev=>{if(reelPlayback&&ev.target.closest('[data-action="post-menu"],[data-action="report-post"],[data-action="close"],[data-auth-action="signout"]'))reelStop()});
 new MutationObserver(()=>{if(reelPlayback&&!reelPlayback.box.isConnected)reelStop()}).observe(document.body,{childList:true,subtree:true});
+
+// Navigate the document, not a hidden nested reel scroll container.
+function reelNavigate(direction){
+ const cards=[...main.querySelectorAll('.reel-scroll > .post')];if(!cards.length)return;
+ const header=document.querySelector('.mobile-header');
+ const mobile=matchMedia('(max-width:650px)').matches,top=(mobile&&header?header.getBoundingClientRect().bottom:0)+78;
+ const positions=cards.map(card=>card.getBoundingClientRect());
+ const active=positions.findIndex(r=>r.bottom>top+12);
+ let target;
+ if(active===-1)target=cards.length-1;
+ else if(positions[active].top>top+80)target=active;
+ else target=Math.max(0,Math.min(cards.length-1,active+direction));
+ cards[target].scrollIntoView({block:'start',behavior:document.body.classList.contains('comfort')||matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+}

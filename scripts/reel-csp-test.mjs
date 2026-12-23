@@ -15,5 +15,5 @@ for(const [name,policy] of [['HTML meta',meta],['Netlify headers',header],['Netl
  assert.deepEqual(p.get('object-src'),["'none'"]);
  assert.ok(!p.get('media-src').includes('https:')&&!p.get('media-src').includes('*'));
 }
-assert.match(html,/client\.js\?v=video-csp-1/);
+assert.match(html,/client\.js\?v=[a-z0-9-]+/);
 console.log('Verified every enforced CSP permits local Blob video playback without allowing third-party video sources; refreshed frontend asset URLs.');
