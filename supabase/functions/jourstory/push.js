@@ -237,7 +237,7 @@ export async function pushPrepareForDelivery(item,env,terms){
  // Revalidated device is explicitly opted in before this message was sent; edited messages
  // get no text preview, and group membership/block/hidden/read boundaries must still hold.
  const isReaction=event.category==='reactions';
- const m=isReaction?await pushReactionDetail(db,event):event.source==='message'?await pushFirst(db,`SELECT m.body,m.gif_id,p.handle FROM direct_messages m JOIN profiles p ON p.id=m.author
+ const m=isReaction?await pushReactionDetail(db,event):event.source==='message'?await pushFirst(db,`SELECT m.body,m.gif_id,p.handle,m.is_post_share FROM direct_messages m JOIN profiles p ON p.id=m.author
   WHERE m.id=? AND m.author=? AND m.recipient=? AND m.created=? AND m.expires>? AND NOT m.seen AND m.hidden=0 AND m.revision=1 AND m.edited_at IS NULL`,event.ref,event.actor,event.target,event.created,t):
  event.source==='group-message'?await pushFirst(db,`SELECT m.body,m.gif_id,p.handle FROM chat_group_messages m JOIN profiles p ON p.id=m.author JOIN chat_group_members u ON u.group_id=m.group_id JOIN chat_groups g ON g.id=m.group_id
   WHERE m.id=? AND m.author=? AND m.created=? AND m.expires>? AND m.hidden=0 AND u.profile_id=? AND u.accepted_at IS NOT NULL AND m.created>u.last_read AND g.opened IS NOT NULL AND g.closed_at IS NULL AND group_roster_eligible(g.id)`,event.ref,event.actor,event.created,t,event.target):null;
@@ -259,7 +259,10 @@ export async function pushPrepareForDelivery(item,env,terms){
   payload.preview={handle:m.handle,text:''};payload.reactionEmoji=emoji;
  }else{
   payload.kind=pushType(event.source,null);
-  payload.preview={handle:m.handle,text:pushPreviewText(m.body)};
+  if(m.is_post_share){
+   const original=await pushFirst(db,`SELECT EXISTS(SELECT 1 FROM reels r WHERE r.post=m.shared_post_id) AS reel FROM direct_messages m WHERE m.id=? AND m.shared_post_id IS NOT NULL AND post_visible(m.author,m.shared_post_id) AND post_visible(m.recipient,m.shared_post_id)`,event.ref);
+   payload.preview={handle:m.handle,text:original?.reel?'Shared a Reel':original?'Shared a post':'Shared content'};
+  }else payload.preview={handle:m.handle,text:pushPreviewText(m.body)};
   const mediaKind=pushMediaKind(m.gif_id);if(mediaKind)payload.mediaKind=mediaKind;
  }
  return {...safeItem,payload};
