@@ -33,11 +33,11 @@ export async function presenceRoute(request,env,me,terms,{body}){
  // Every returned person is a currently approved mutual follower, opted in
  // and notified, adult, terms-current, and visible in both directions. The
  // timestamp never leaves the server; paused/block/unfollow fail closed.
- const peers=await presenceRows(db,`SELECT p.id,p.handle,p.display_name,p.color,(p.avatar_key IS NOT NULL) AS has_avatar,
+ const peers=await presenceRows(db,`SELECT p.id,p.handle,p.display_name,p.color,profile_verified(p.id) AS verified,(p.avatar_key IS NOT NULL) AS has_avatar,
   EXISTS(SELECT 1 FROM online_presence live WHERE live.profile_id=p.id AND live.expires>?) AS online
   FROM profiles p WHERE p.id<>? AND p.presence_enabled AND p.presence_notice_seen AND p.age_confirmed=1 AND p.accepted_version=?
-  AND approved_viewer(?,p.id) AND approved_viewer(p.id,?) ORDER BY p.handle LIMIT 100`,at,id,terms,id,id);
- // Opportunistic clean-up is bounded by the 100-member private beta and also
+  AND approved_viewer(?,p.id) AND approved_viewer(p.id,?) ORDER BY p.handle LIMIT 250`,at,id,terms,id,id);
+ // Opportunistic clean-up is bounded by the 250-member private beta and also
  // runs through the existing retention worker. No extra scheduled service.
  await presenceCleanup(db);
  return presenceJson({available:true,peers,preference:presenceOwn(own||me)});

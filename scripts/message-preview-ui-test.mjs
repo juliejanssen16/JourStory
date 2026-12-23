@@ -16,6 +16,16 @@ await fire({kind:'message',route:'messages',preview:{handle:'preview_user',text:
 assert.doesNotMatch(calls.at(-1)[1].body,/secret.test|assetkey/);assert.ok(Array.from(calls.at(-1)[1].body.split(': ')[1]).length<=100);
 await fire({route:'messages',preview:{handle:'preview_user',text:'must not show'}});
 assert.equal(calls.at(-1)[1].body,'You have a new update. Open JourStory to catch up.');
+await fire({kind:'message',route:'messages',preview:{handle:'preview_user',text:''},mediaKind:'gif'});
+assert.equal(calls.at(-1)[1].body,'@preview_user sent a GIF.');
+await fire({kind:'group-message',route:'messages',preview:{handle:'preview_user',text:'Hi'},mediaKind:'animated-sticker'});
+assert.match(calls.at(-1)[1].body,/sent an animated sticker · Hi/);
+await fire({kind:'dm-reaction',route:'messages',preview:{handle:'preview_user',text:''},reactionEmoji:'❤️'});
+assert.equal(calls.at(-1)[1].body,'@preview_user reacted ❤️ to your message.');
+await fire({kind:'comment-reaction',route:'activity',preview:{handle:'preview_user',text:''},reactionEmoji:'😊'});
+assert.match(calls.at(-1)[1].body,/reacted 😊 to your comment/);
+await fire({kind:'dm-reaction',route:'messages',preview:{handle:'preview_user',text:'secret'},reactionEmoji:'malicious'});
+assert.doesNotMatch(calls.at(-1)[1].body,/secret|malicious|preview_user/);
 let offer=null,handler,button={disabled:false},error={textContent:''},saving='hide',apiCalls=[];
 const form={isConnected:true,reportValidity:()=>true,addEventListener:(name,fn)=>handler=fn,querySelector:q=>q.includes('button')?button:q.includes('error-text')?error:{value:saving}};
 const document={hidden:false,querySelector:()=>offer,addEventListener(){},createElement(){return {setAttribute(){},querySelector:()=>form,remove(){offer=null}}},body:{appendChild(v){offer=v}}};
@@ -28,8 +38,10 @@ assert.equal(ctx.pushPreviewNeedsChoice(old),true);assert.equal(ctx.pushPreviewN
 assert.match(ctx.pushPreviewOfferMarkup(),/value="show" checked/);assert.match(ctx.pushPreviewOfferMarkup(),/Hide message contents/);assert.match(ctx.pushPreviewOfferMarkup(),/lock screen/);
 ctx.pushOfferPreview(old,owner,0);assert.ok(offer);assert.equal(apiCalls.length,0,'No preview consent simply by viewing prompt.');
 await handler({preventDefault(){},stopPropagation(){}});
-assert.equal(apiCalls.length,1);assert.equal(apiCalls[0][0],'/push/message-preview');assert.deepEqual(JSON.parse(JSON.stringify(apiCalls[0][2])),{id:device,endpoint,messagePreviews:false,reviewed:true});
+assert.equal(apiCalls.length,1);assert.equal(apiCalls[0][0],'/push/message-preview');assert.deepEqual(JSON.parse(JSON.stringify(apiCalls[0][2])),{id:device,endpoint,messagePreviews:false,reviewed:true,interactionReviewed:true});
 assert.ok(old.preview_choice_at);assert.equal(offer,null);ctx.pushOfferPreview(old,owner,0);assert.equal(offer,null,'Saved Hide never triggers repeat prompt');
 const undecided={...old,preview_choice_at:null};saving='show';ctx.pushOfferPreview(undecided,owner,0);await handler({preventDefault(){},stopPropagation(){}});assert.equal(apiCalls.at(-1)[2].messagePreviews,true);
+assert.equal(ctx.pushPopupDetail({kind:'dm-reaction',reaction:'🥰'}),'reacted 🥰 to your message');
+assert.equal(ctx.pushPopupDetail({kind:'group-message',mediaKind:'sticker'}),'sent a sticker in a group');
 assert.match(source,/name="hideMessageContents" '\+\(local&&!local\.message_previews\?'checked':''\)/);assert.match(source,/previewReviewed:form\.querySelector/);
 console.log('Verified safe DM-only worker previews, generic fallback and bounded rendering, prominent one-time current-device explicit Show/Hide choice, defaults/privacy notice and no repeated prompt after Hide.');

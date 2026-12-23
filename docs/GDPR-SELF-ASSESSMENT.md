@@ -92,3 +92,5 @@ The owner selected a possible instant-registration configuration. The separately
 ### Optional direct messaging scope (23:09 CET, 22 December 2026)
 
 The no-DM boundary above remains the default. The separately scoped [mutual-follower messaging review](DM-SAFETY-REVIEW.md) describes the optional text-only expansion for the known-adult invitation pilot. The owner must review and activate it separately; each member must opt in. Unrestricted enrollment and messaging remain outside that review.
+
+**Access request queue:** voluntary 18+ email-only waitlist at actual capacity; consent for manual review/contact (Art. 6(1)(a)); 90-day pending retention, 30 days after rejection/revocation or issued-invite expiry, immediate deletion on accepted profile completion. Owner-only access; generic optional owner alert through existing transactional provider without applicant data. See [ACCESS-WAITLIST.md](ACCESS-WAITLIST.md).

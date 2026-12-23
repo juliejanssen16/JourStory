@@ -1,3 +1,4 @@
+import { sendWaitlistAlert } from "./access-waitlist.js";
 import postgres from "npm:postgres@3.4.8";
 import { createClient } from "npm:@supabase/supabase-js@2.121.0";
 import webpush from "npm:web-push@3.6.7";
@@ -14,6 +15,8 @@ if (!url || !key || !connection) throw Error("Required backend configuration is 
 const service = createClient(url, key, {auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});
 const sql = postgres(connection, { max: 1, prepare: false, idle_timeout: 20, connect_timeout: 10,
   types: { bigint: { to: 20, from: [20], serialize: String, parse: Number } } });
+const waitlistAlertConfig={ready:cfg("JOURSTORY_WAITLIST_ALERT_READY")==="1",key:cfg("JOURSTORY_WAITLIST_BREVO_API_KEY"),sender:cfg("JOURSTORY_WAITLIST_SENDER")};
+const waitlistAlertConfigured=!!(waitlistAlertConfig.ready&&waitlistAlertConfig.key&&waitlistAlertConfig.sender==="no-reply@notify.jourstory.nl");
 const pushEnv = {PUSH_READY:cfg("JOURSTORY_PUSH_READY"),PUSH_PUBLIC_KEY:cfg("JOURSTORY_PUSH_PUBLIC_KEY"),PUSH_PRIVATE_KEY:cfg("JOURSTORY_PUSH_PRIVATE_KEY"),PUSH_STORAGE_KEY:cfg("JOURSTORY_PUSH_STORAGE_KEY")};
 async function flushPush(testDevice:string|null=null){
  if(!pushReady(pushEnv))return [];
@@ -82,24 +85,30 @@ Deno.serve(async(request:Request)=>{
   const identity=cron?null:await identityFor(request);
   if(origin&&!origins.includes(origin))return out(origin,403,{error:"Origin not allowed."});
   if(path==="/api/config"&&request.method==="GET"){
-   const settings=await sql`SELECT mode,community_paused,instant_reviewed,controller_reviewed_at,controller_review_version,policy_version,safety_checked_at,instant_operated,max_accounts FROM jourstory.signup_control WHERE slot=1`;
-   const g=settings[0],monitorExpired=!!g?.instant_operated&&(!g.safety_checked_at||g.safety_checked_at<=Date.now()-86400000),available=cfg("JOURSTORY_OPEN_REGISTRATION")==="1"&&!g?.community_paused&&!monitorExpired&&!(g?.mode==="invite"&&g?.max_accounts>25&&(!g.safety_checked_at||g.safety_checked_at<=Date.now()-86400000));
+   const settings=await sql`SELECT mode,community_paused,instant_reviewed,controller_reviewed_at,controller_review_version,policy_version,safety_checked_at,instant_operated,max_accounts,registration_paused,member_links_enabled,(SELECT count(*) FROM auth.users) AS accounts,(SELECT count(*) FROM jourstory.profiles) AS profiles FROM jourstory.signup_control WHERE slot=1`;
+   const g=settings[0],monitorExpired=!!g?.instant_operated&&(!g.safety_checked_at||g.safety_checked_at<=Date.now()-86400000),available=cfg("JOURSTORY_OPEN_REGISTRATION")==="1"&&!g?.registration_paused&&!g?.community_paused&&!monitorExpired&&!(g?.mode==="invite"&&g?.max_accounts>25&&(!g.safety_checked_at||g.safety_checked_at<=Date.now()-86400000));
    const instant=available&&cfg("JOURSTORY_INSTANT_AVAILABLE")==="1"&&g?.mode==="public"&&g?.instant_reviewed&&g?.controller_reviewed_at!=null&&g?.controller_review_version===g?.policy_version;
-   return out(origin,200,{registrationOpen:!!(instant||(available&&g?.mode==="invite")),emailRegistration:cfg("JOURSTORY_EMAIL_REGISTRATION")==="1",googleReady:false,inviteOnly:!instant});
+   const full=Math.max(Number(g?.accounts)||0,Number(g?.profiles)||0)>=Math.min(Number(g?.max_accounts)||25,g?.mode==="invite"?250:25),atCapacity=!!(available&&g?.mode==="invite"&&!g?.instant_operated&&g?.controller_reviewed_at&&g?.controller_review_version===g?.policy_version&&g?.safety_checked_at&&g.safety_checked_at>Date.now()-86400000&&full);
+   return out(origin,200,{registrationOpen:!full&&!!(instant||(available&&g?.mode==="invite")),atCapacity,waitlistOpen:atCapacity,emailRegistration:cfg("JOURSTORY_EMAIL_REGISTRATION")==="1",googleReady:false,inviteOnly:!instant,memberLinksEnabled:!!g?.member_links_enabled,registrationPaused:!!g?.registration_paused});
   }
-  const dmTopics=new Set<string>(),feedTopics=new Set<string>();
+  const dmTopics=new Set<string>(),feedTopics=new Set<string>(),waitlistAlerts=new Set<string>();
   const result=await sql.begin(async(tx)=>{
    await tx.unsafe("SET LOCAL search_path TO jourstory, public");
    const db=pgAdapter(tx);
-   const gate=await tx`SELECT mode,community_paused,instant_reviewed,controller_reviewed_at,controller_review_version,policy_version,safety_checked_at,instant_operated,max_accounts FROM jourstory.signup_control WHERE slot=1`;
+   if(path==="/api/profile"&&request.method==="POST")await tx`SELECT pg_advisory_xact_lock(4921290001)`;
+   const gate=await tx`SELECT mode,community_paused,instant_reviewed,controller_reviewed_at,controller_review_version,policy_version,safety_checked_at,instant_operated,max_accounts,registration_paused,member_links_enabled FROM jourstory.signup_control WHERE slot=1`;
    const pilotAvailable=cfg("JOURSTORY_OPEN_REGISTRATION")==="1";
    const g=gate[0],instantAvailable=cfg("JOURSTORY_INSTANT_AVAILABLE")==="1",monitorExpired=!!g?.instant_operated&&(!g.safety_checked_at||g.safety_checked_at<=Date.now()-86400000);
-   const isInviteMode=pilotAvailable&&!g?.community_paused&&!monitorExpired&&g?.mode==="invite"&&!(g.max_accounts>25&&(!g.safety_checked_at||g.safety_checked_at<=Date.now()-86400000));
-   const isInstantMode=pilotAvailable&&instantAvailable&&!g?.community_paused&&!monitorExpired&&g?.mode==="public"&&g?.instant_reviewed&&g?.controller_reviewed_at!=null&&g?.controller_review_version===g?.policy_version;
-   const hasInvite=!identity||!!(await tx`SELECT 1 FROM jourstory.signup_invites WHERE email=lower(${identity.email}) AND expires_at>now() LIMIT 1`)[0];
-   const env={...pushEnv,SPOTIFY_READY:cfg("JOURSTORY_SPOTIFY_READY"),SPOTIFY_CLIENT_ID:cfg("JOURSTORY_SPOTIFY_CLIENT_ID"),SPOTIFY_TOKEN_KEY:cfg("JOURSTORY_SPOTIFY_TOKEN_KEY"),SPOTIFY_PILOT_IDS:cfg("JOURSTORY_SPOTIFY_PILOT_IDS"),DB:db,BUCKET:storageAdapter(service,db),LEGAL:legal,OWNER_EMAIL:cfg("JOURSTORY_OWNER_EMAIL"),ALLOWED_ORIGINS:origins,JOURSTORY_OPEN_REGISTRATION:(isInstantMode||(isInviteMode&&hasInvite))?"1":"0",JOURSTORY_PILOT_AVAILABLE:pilotAvailable,JOURSTORY_INSTANT_AVAILABLE:instantAvailable,JOURSTORY_COMMUNITY_PAUSED:!!g?.community_paused||monitorExpired,JOURSTORY_VISITOR_NOTICES:cfg("JOURSTORY_VISITOR_NOTICES"),CRON_AUTHORIZED:cron,DM_SIGNAL:(account:string)=>{if(/^[a-f0-9-]{36}$/.test(account))dmTopics.add("jourstory-inbox:"+account)},FEED_SIGNAL:(account:string)=>{if(/^[a-f0-9-]{36}$/.test(account))feedTopics.add("jourstory-feed:"+account)}};
+   const isInviteMode=pilotAvailable&&!g?.registration_paused&&!g?.community_paused&&!monitorExpired&&g?.mode==="invite"&&!(g.max_accounts>25&&(!g.safety_checked_at||g.safety_checked_at<=Date.now()-86400000));
+   const isInstantMode=pilotAvailable&&instantAvailable&&!g?.registration_paused&&!g?.community_paused&&!monitorExpired&&g?.mode==="public"&&g?.instant_reviewed&&g?.controller_reviewed_at!=null&&g?.controller_review_version===g?.policy_version;
+   const hasInvite=!identity||!!(await tx`SELECT 1 WHERE EXISTS(SELECT 1 FROM jourstory.signup_invites WHERE email=lower(${identity.email}) AND expires_at>now()) OR jourstory.signup_link_claim_valid(${identity.id},${identity.email})`)[0];
+   const env={...pushEnv,SPOTIFY_READY:cfg("JOURSTORY_SPOTIFY_READY"),SPOTIFY_CLIENT_ID:cfg("JOURSTORY_SPOTIFY_CLIENT_ID"),SPOTIFY_TOKEN_KEY:cfg("JOURSTORY_SPOTIFY_TOKEN_KEY"),SPOTIFY_PILOT_IDS:cfg("JOURSTORY_SPOTIFY_PILOT_IDS"),DB:db,BUCKET:storageAdapter(service,db),LEGAL:legal,OWNER_EMAIL:cfg("JOURSTORY_OWNER_EMAIL"),ALLOWED_ORIGINS:origins,JOURSTORY_OPEN_REGISTRATION:(isInstantMode||(isInviteMode&&hasInvite))?"1":"0",JOURSTORY_PILOT_AVAILABLE:pilotAvailable,WAITLIST_ALERT_CONFIGURED:waitlistAlertConfigured,WAITLIST_ALERT_REQUESTED:(id:string)=>{if(waitlistAlertConfigured&&/^[a-f0-9-]{36}$/.test(id))waitlistAlerts.add(id)},JOURSTORY_REGISTRATION_PAUSED:!!g?.registration_paused,JOURSTORY_INSTANT_AVAILABLE:instantAvailable,JOURSTORY_COMMUNITY_PAUSED:!!g?.community_paused||monitorExpired,JOURSTORY_VISITOR_NOTICES:cfg("JOURSTORY_VISITOR_NOTICES"),CRON_AUTHORIZED:cron,DM_SIGNAL:(account:string)=>{if(/^[a-f0-9-]{36}$/.test(account))dmTopics.add("jourstory-inbox:"+account)},FEED_SIGNAL:(account:string)=>{if(/^[a-f0-9-]{36}$/.test(account))feedTopics.add("jourstory-feed:"+account)}};
    return await handler(req,env,identity);
   });
+  if(result.ok&&waitlistAlertConfigured&&waitlistAlerts.size){
+   const send=async()=>{for(const id of waitlistAlerts){const sent=await sendWaitlistAlert(waitlistAlertConfig);try{await sql`UPDATE jourstory.access_requests SET alert_status=${sent?"sent":"failed"} WHERE id=${id} AND alert_status='pending'`}catch{/* queue remains available */}}};
+   const runtime=(globalThis as any).EdgeRuntime;if(runtime?.waitUntil)runtime.waitUntil(send());else void send();
+  }
   if(result.ok&&request.method==="POST"&&path==="/api/push/test"&&pushReady(pushEnv)){
    const d=await result.clone().json();
    const outcomes=typeof d.testDevice==="string"?await flushPush(d.testDevice):[];

@@ -1,6 +1,9 @@
+import {captureInviteFragment,inviteProof} from './invite-link-auth.js';
 import {createClient} from '@supabase/supabase-js';
 import {createAuthStorage} from './auth-storage.js';
 import {createPrivateMediaLoader} from './media-loader.js';
+let privateInvite=captureInviteFragment(location,history);
+window.addEventListener('hashchange',()=>{if(location.hash.startsWith('#invite=')){privateInvite=captureInviteFragment(location,history);if(privateInvite)window.dispatchEvent(new CustomEvent('jourstory-invite-open'))}});
 const cfg=window.JOURSTORY_CONFIG;
 if(!cfg?.url||!cfg?.key)throw Error('JourStory sign-in is not configured.');
 const sessionKey='sb-'+new URL(cfg.url).hostname.split('.')[0]+'-auth-token';
@@ -44,10 +47,10 @@ async function subscribeFeedSignal(onChange,onStatus){
  channel.on('broadcast',{event:'feed-refresh'},()=>onChange()).subscribe(status=>onStatus(status));
  return ()=>{void auth.removeChannel(channel);};
 }
-window.JSAuth={api,ready,media,refreshPrivateMedia,config:()=>config,recovering:()=>recovering,clearMedia,subscribeDmSignal,subscribeFeedSignal,
+window.JSAuth={api,ready,invitePending:()=>!!privateInvite,media,refreshPrivateMedia,config:()=>config,recovering:()=>recovering,clearMedia,subscribeDmSignal,subscribeFeedSignal,
  async signIn(email,password,remember=false){authStorage.temporary();const {data,error}=await auth.auth.signInWithPassword({email,password});providerError(error);if(!data?.session)throw Error('No sign-in session was returned. Please try again.');return {remembered:remember===true&&authStorage.remember()};},
  remembered:()=>authStorage.remembered(),
- async signUp(email,password,policy){if(!config.registrationOpen||!config.emailRegistration)throw Error('Email registration is not available yet.');if(!policy?.ageConfirmed||!policy.acceptTerms||!policy.privacyAcknowledged||!policy.version)throw Error('Please review and check all three boxes.');const {data,error}=await auth.auth.signUp({email,password,options:{emailRedirectTo:currentUrl(),data:{jourstory_age_confirmed:true,jourstory_terms_accepted:true,jourstory_privacy_acknowledged:true,jourstory_policy_version:policy.version}}});providerError(error);return !!data.session},
+ async signUp(email,password,policy){if(!config.registrationOpen||!config.emailRegistration)throw Error('Email registration is not available yet.');if(!policy?.ageConfirmed||!policy.acceptTerms||!policy.privacyAcknowledged||!policy.version)throw Error('Please review and check all three boxes.');const proof=privateInvite?await inviteProof(privateInvite):null;const {data,error}=await auth.auth.signUp({email,password,options:{emailRedirectTo:currentUrl(),data:{jourstory_age_confirmed:true,jourstory_terms_accepted:true,jourstory_privacy_acknowledged:true,jourstory_policy_version:policy.version,...(proof?{jourstory_invite_proof:proof}:{})}}});providerError(error);privateInvite=null;return !!data.session},
  async google(){if(!config.googleReady)throw Error('Google sign-in is not ready yet.');const {error}=await auth.auth.signInWithOAuth({provider:'google',options:{redirectTo:currentUrl()}});providerError(error)},
  async reset(email){const {error}=await auth.auth.resetPasswordForEmail(email,{redirectTo:currentUrl()});if(error&&error.status===429)throw Error('Please wait before trying again.');if(error&&error.status>=500)throw Error('Email delivery is temporarily unavailable. Please try again later.');return true;},
  async verifyCode(email,token,purpose){authStorage.temporary();const {data,error}=await auth.auth.verifyOtp({email,token,type:purpose==='reset'?'recovery':'email'});providerError(error);if(!data?.session)throw Error('Verification did not return a session. Please try again.');if(purpose==='reset')recovering=true;return true;},

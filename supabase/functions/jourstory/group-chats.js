@@ -30,7 +30,7 @@ async function gcSignal(db,env,ids){
  for(const id of new Set(ids)){const p=await gcFirst(db,'SELECT auth_id FROM profiles WHERE id=?',id);if(p)env.DM_SIGNAL(p.auth_id)}
 }
 async function gcRoster(db,gid){
- return gcRows(db,'SELECT m.profile_id AS id,m.accepted_at,p.handle,p.display_name,p.color FROM chat_group_members m JOIN profiles p ON p.id=m.profile_id WHERE m.group_id=? ORDER BY m.profile_id',gid);
+ return gcRows(db,'SELECT m.profile_id AS id,m.accepted_at,p.handle,p.display_name,p.color,profile_verified(p.id) AS verified FROM chat_group_members m JOIN profiles p ON p.id=m.profile_id WHERE m.group_id=? ORDER BY m.profile_id',gid);
 }
 async function gcGroup(db,id,gid){
  return gcFirst(db,'SELECT g.*,m.accepted_at,m.last_read,group_roster_eligible(g.id) AS eligible FROM chat_groups g JOIN chat_group_members m ON m.group_id=g.id WHERE g.id=? AND m.profile_id=?',gid,id);

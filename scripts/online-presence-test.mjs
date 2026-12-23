@@ -19,7 +19,7 @@ await enable('a');await enable('c');await enable('d');
 assert.equal((await sync('b')).peers[0].online,false);
 await sync('a');
 let peers=(await sync('b')).peers;assert.deepEqual(peers.map(x=>[x.id,x.online]),[[a.id,true]]);
-assert.deepEqual(Object.keys(peers[0]).sort(),['color','display_name','handle','has_avatar','id','online'].sort());
+assert.deepEqual(Object.keys(peers[0]).sort(),['color','display_name','handle','has_avatar','id','online','verified'].sort());
 assert.equal((await sync('c')).peers.length,0,'One-way follower has no status access');
 assert.equal((await sync('d')).peers.length,0,'Stranger has no status access');
 assert.equal((await sync('a')).peers.length,0,'Unacknowledged mutual has no dot');

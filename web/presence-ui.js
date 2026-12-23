@@ -32,10 +32,10 @@ function presencePaint(){
  const people=presenceEligible()&&Date.now()-presenceFreshAt<=presenceCacheLifetime?[...presencePeerMap.values()]:[];
  const active=people.sort((a,b)=>Number(b.online)-Number(a.online)||a.handle.localeCompare(b.handle)).slice(0,5);
  side.hidden=!active.length;
- const fingerprint=JSON.stringify(active.map(p=>[p.id,p.handle,p.display_name,p.color,!!p.has_avatar,!!p.online]));
+ const fingerprint=JSON.stringify(active.map(p=>[p.id,p.handle,p.display_name,p.color,!!p.has_avatar,!!p.online,!!p.verified]));
  if(side.dataset.presenceFingerprint===fingerprint)return;
  side.dataset.presenceFingerprint=fingerprint;
- if(active.length)side.innerHTML='<h2 class="side-title">Mutual connections</h2><p class="fineprint">Online status · shared by each member</p>'+active.map(p=>'<div class="side-person"><button data-person="'+e(p.id)+'">'+avatar(p)+'<span class="truncate"><strong>'+e(p.display_name)+'</strong><small>@'+e(p.handle)+' · '+(p.online?'Online':'Offline')+'</small></span></button></div>').join('');
+ if(active.length)side.innerHTML='<h2 class="side-title">Mutual connections</h2><p class="fineprint">Online status · shared by each member</p>'+active.map(p=>'<div class="side-person"><button data-person="'+e(p.id)+'">'+avatar(p)+'<span class="truncate"><strong>'+e(p.display_name)+(typeof verifiedBadge==='function'?verifiedBadge(p):'')+'</strong><small>@'+e(p.handle)+' · '+(p.online?'Online':'Offline')+'</small></span></button></div>').join('');
  else side.innerHTML='';
  side.querySelectorAll('[data-presence-id]').forEach(n=>{const p=presencePeerMap.get(n.dataset.presenceId);if(!p)return;const label=p.online?'Online now':'Offline';n.dataset.onlinePresence=p.online?'online':'offline';n.removeAttribute('aria-hidden');n.setAttribute('role','img');n.setAttribute('aria-label',label);n.title=label});
 }

@@ -1,0 +1,12 @@
+/* JourStory's own small verification emblem; no external trademark asset. */
+.verified-badge{display:inline-flex;vertical-align:-.13em;align-items:center;justify-content:center;inline-size:1.04em;block-size:1.04em;margin-inline-start:.26em;flex:none;color:#1467c9}
+.verified-badge svg{display:block;width:100%;height:100%;stroke:none;fill:none;overflow:visible}
+.verified-badge .verified-seal{fill:#1467c9;stroke:#0a4f9d;stroke-width:.7}
+.verified-badge .verified-check{stroke:#fff;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round;fill:none}
+:root[data-theme=dark] .verified-badge .verified-seal{fill:#247bdc;stroke:#b3d6fd}
+.verified-admin-list{display:grid;gap:4px;max-height:min(55dvh,520px);overflow:auto;padding-right:3px}
+.verified-admin-list .settings-item{align-items:center}
+.verified-admin-list .settings-item>span{min-width:0;overflow-wrap:anywhere}
+.verified-log{margin-top:15px}
+.verified-log li{margin-block:5px;font-size:.81rem;overflow-wrap:anywhere}
+@media(max-width:480px){.verified-admin-list .settings-item{flex-wrap:wrap}.verified-admin-list .settings-item button{flex:1 1 100%}}

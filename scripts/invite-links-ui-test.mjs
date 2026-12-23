@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
+import {captureInviteFragment,inviteProof} from '../web/invite-link-auth.js';
+const token='a'.repeat(64),calls=[];const history={replaceState(...x){calls.push(x)}};
+assert.equal(captureInviteFragment({hash:'#invite='+token,pathname:'/',search:''},history),token);assert.deepEqual(calls,[[null,'','/']]);assert.notEqual(await inviteProof(token),token);
+assert.equal(captureInviteFragment({hash:'#access_token=oauth',pathname:'/',search:''},history),null);assert.equal(calls.length,1);
+assert.equal(captureInviteFragment({hash:'#invite=invalid',pathname:'/',search:'?x=1'},history),null);assert.deepEqual(calls[1],[null,'','/?x=1']);
+const ctx={e:v=>String(v??''),document:{addEventListener(){},querySelector(){return null}},Date};vm.createContext(ctx);vm.runInContext(fs.readFileSync('web/invite-links-ui.js','utf8'),ctx);
+let markup=ctx.inviteLinksMarkup({paused:false,enabled:false,available:false,links:[],active:0},true);assert.match(markup,/Pause all new signups/);assert.match(markup,/Enable member invite links/);assert.match(markup,/Existing members can still sign in/);
+markup=ctx.inviteLinksMarkup({paused:true,enabled:true,available:false,links:[],active:0},true);assert.match(markup,/Resume invited signups/);assert.match(markup,/Disable member invite links/);
+assert.match(ctx.inviteLinksMarkup({available:false,links:[],active:0}),/data-invite-action="create" disabled/);
+assert.match(ctx.inviteLinksMarkup({available:true,links:[{id:'one',expires_at:new Date(Date.now()+86400000).toISOString()}],active:1}),/data-invite-action="revoke"/);
+console.log('Verified URL fragment scrub, proof, preserved OAuth fragment, owner pause/resume and member availability/revoke controls.');

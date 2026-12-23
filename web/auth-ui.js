@@ -2,6 +2,7 @@ function authDialog(mode='signin'){
  const config=JSAuth.config(),signup=mode==='signup',reset=mode==='reset';
  const title=reset?'Reset your password':signup?'Create your account':'Sign in to JourStory';
  dialog(title,'<p>JourStory uses its own account service. No ChatGPT account is needed. The 18+ beta requires verified email. Account creation is available only when registrations are open.</p>'+
+ ((signup&&JSAuth.invitePending?.())?'<p class="notice-box">A private invitation was opened for this signup. It can be reserved only once; use your own email and verify it before creating a profile. If you refresh before submitting, reopen the original link.</p>':'')+
  (config.googleReady&&!reset?'<button type="button" class="secondary auth-google" data-auth-action="google">Continue with Google</button><div class="auth-divider">or use email</div>':'')+
  '<form id="jourstory-auth-form" data-mode="'+mode+'"><div class="field"><label for="auth-email">Email address</label><input id="auth-email" name="email" type="email" required maxlength="254" autocomplete="email"></div>'+
  (reset?'':'<div class="field"><label for="auth-password">Password</label><input id="auth-password" name="password" type="password" required '+(signup?'minlength="15" autocomplete="new-password"':'autocomplete="current-password"')+' maxlength="128">'+(signup?'<small>Use at least 15 characters, preferably a unique passphrase.</small>':'')+'</div>')+
@@ -9,7 +10,7 @@ function authDialog(mode='signin'){
  '<p class="error-text" role="alert"></p><button class="primary auth-submit" type="submit">'+title+'</button></form><div class="dialog-actions">'+
  (reset||signup?'<button class="text-button" data-auth-action="signin">Back to sign in</button>':'<button class="text-button" data-auth-action="reset">Forgot password?</button><button class="text-button" data-auth-action="verify">Verify email with a code</button>')+
  (config.registrationOpen&&config.emailRegistration&&!signup&&!reset?'<button class="text-button" data-auth-action="signup">Create an account</button>':'')+'</div>'+
- (!config.registrationOpen?'<p class="fineprint">New account registration is currently paused.</p>':''));
+ (config.waitlistOpen&&!signup&&!reset?'<div class="notice-box"><p>Our little community is full for now.</p><button type="button" class="primary" data-waitlist-action="request">Request access</button></div>':!config.registrationOpen?'<p class="fineprint">New account registration is currently paused.</p>':''));
  bindAuthForm(document.querySelector('#jourstory-auth-form'));
 }
 function verificationDialog(email='',purpose='signup'){

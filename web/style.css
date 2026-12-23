@@ -365,3 +365,17 @@
 .mention-picker button{display:flex;align-items:center;justify-content:space-between;text-align:left;gap:.75rem;min-height:44px;padding:.55rem .65rem;border-radius:10px;background:transparent;color:inherit;border:0;min-width:0;overflow-wrap:anywhere}
 .mention-picker button:hover,.mention-picker button[aria-selected="true"]{background:var(--soft2);outline:1px solid var(--edge)}
 .mention-picker button small{opacity:.75}.mention-picker p{padding:.5rem}.repost-mentions{margin:.5rem 0}
+.invite-control{display:grid;gap:.65rem;border:1px solid var(--edge);background:var(--card);border-radius:16px;padding:1rem;margin:0 0 1rem}
+.invite-control>h3,.invite-control>p{margin:0}.invite-control>button{justify-self:start;min-height:44px}.invite-list{display:grid;gap:.5rem}.invite-list .settings-item{min-width:0;overflow-wrap:anywhere}
+#invite-secret-link{font-size:.9rem;max-width:100%;width:100%}
+@media(max-width:550px){.invite-control>button{width:100%}.invite-list .settings-item{flex-wrap:wrap}.invite-list .settings-item button{width:100%}}
+
+/* Local-day chat separators, independent of message ownership. */
+.dm-day-divider{display:flex;align-items:center;justify-content:center;gap:12px;width:100%;margin:5px 0;color:var(--muted);font-size:.77rem;font-weight:650;text-align:center}.dm-day-divider::before,.dm-day-divider::after{content:"";flex:1;height:1px;background:var(--edge);min-width:8px}.dm-day-divider span{background:var(--soft2);border:1px solid var(--edge);border-radius:999px;padding:5px 12px;max-width:85%;overflow-wrap:anywhere}
+.waitlist-capacity{display:grid;gap:.8rem;margin-top:1rem;text-align:center;padding:1.25rem}
+.waitlist-capacity h2,.waitlist-capacity p{margin:0}.waitlist-heart{font-size:2rem;color:var(--accent)}
+.waitlist-capacity button{justify-self:center;min-height:44px}.waitlist-owner-list{display:grid;gap:.8rem}
+.waitlist-request{min-width:0;overflow-wrap:anywhere;padding:1rem}.waitlist-request p{margin:.5rem 0}.waitlist-request .dialog-actions{flex-wrap:wrap}
+@media(max-width:550px){.waitlist-capacity button,.waitlist-request .dialog-actions button{width:100%}}
+
+.mod-signup-actions{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.mod-signup-actions button{min-height:44px;max-width:100%;white-space:normal}@media(max-width:550px){.mod-signup-actions button{width:100%}}

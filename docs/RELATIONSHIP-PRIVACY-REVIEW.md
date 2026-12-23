@@ -1,6 +1,6 @@
 # Optional relationship profiles — scope amendment, 23 December 2026
 
-**Owner review and explicit activation required.** This is a separate, disabled-by-default feature for the known-adult, at-most-100-account invited beta. It does not permit open signup, children, monetization, sensitive-data sharing in ordinary posts/DMs or public discovery of relationships. A declared status and partner label are self-reported, not legal verification.
+**Owner review and explicit activation required.** This is a separate, disabled-by-default feature for the known-adult, at-most-250-account invited beta (the original assessment scoped 100 accounts; re-evaluate increased volume). It does not permit open signup, children, monetization, sensitive-data sharing in ordinary posts/DMs or public discovery of relationships. A declared status and partner label are self-reported, not legal verification.
 
 ## Why consent is necessary
 
