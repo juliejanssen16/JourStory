@@ -5,6 +5,10 @@ import {createPrivateMediaLoader} from './media-loader.js';
 let privateInvite=captureInviteFragment(location,history);
 function captureProtectedInvite(){const match=location.hash.match(/^#teen-invite=([a-f0-9]{64})$/);if(!match)return null;history.replaceState(null,'',location.pathname+location.search);return match[1];}
 let protectedInvite=captureProtectedInvite();
+function captureYoutubeShare(){const match=String(location.hash||'').match(/^#youtube-share=([A-Za-z0-9_-]{11})$/);if(!match)return null;history.replaceState(null,'',location.pathname+location.search+'#settings');return match[1];}
+let youtubeShare=captureYoutubeShare();
+window.addEventListener('hashchange',()=>{if(location.hash.startsWith('#youtube-share=')){youtubeShare=captureYoutubeShare();if(youtubeShare)window.dispatchEvent(new CustomEvent('jourstory-youtube-share'))}});
+
 window.addEventListener('hashchange',()=>{if(location.hash.startsWith('#teen-invite=')){protectedInvite=captureProtectedInvite();if(protectedInvite)window.dispatchEvent(new CustomEvent('jourstory-protected-invite-open'))}});
 
 window.addEventListener('hashchange',()=>{if(location.hash.startsWith('#invite=')){privateInvite=captureInviteFragment(location,history);if(privateInvite)window.dispatchEvent(new CustomEvent('jourstory-invite-open'))}});
@@ -51,7 +55,7 @@ async function subscribeFeedSignal(onChange,onStatus){
  channel.on('broadcast',{event:'feed-refresh'},()=>onChange()).subscribe(status=>onStatus(status));
  return ()=>{void auth.removeChannel(channel);};
 }
-window.JSAuth={api,ready,protectedInvitePending:()=>!!protectedInvite,invitePending:()=>!!privateInvite,media,refreshPrivateMedia,config:()=>config,recovering:()=>recovering,clearMedia,subscribeDmSignal,subscribeFeedSignal,
+window.JSAuth={api,ready,consumeYoutubeShare:()=>{const v=youtubeShare;youtubeShare=null;return v},protectedInvitePending:()=>!!protectedInvite,invitePending:()=>!!privateInvite,media,refreshPrivateMedia,config:()=>config,recovering:()=>recovering,clearMedia,subscribeDmSignal,subscribeFeedSignal,
  async signIn(email,password,remember=false){authStorage.temporary();const {data,error}=await auth.auth.signInWithPassword({email,password});providerError(error);if(!data?.session)throw Error('No sign-in session was returned. Please try again.');return {remembered:remember===true&&authStorage.remember()};},
  remembered:()=>authStorage.remembered(),
  async signUp(email,password,policy){if(!config.registrationOpen||!config.emailRegistration)throw Error('Email registration is not available yet.');if(!policy?.ageConfirmed||!policy.acceptTerms||!policy.privacyAcknowledged||!policy.version)throw Error('Please review and check all three boxes.');const proof=privateInvite?await inviteProof(privateInvite):null;const {data,error}=await auth.auth.signUp({email,password,options:{emailRedirectTo:currentUrl(),data:{jourstory_age_confirmed:true,jourstory_terms_accepted:true,jourstory_privacy_acknowledged:true,jourstory_policy_version:policy.version,...(proof?{jourstory_invite_proof:proof}:{})}}});providerError(error);privateInvite=null;return !!data.session},

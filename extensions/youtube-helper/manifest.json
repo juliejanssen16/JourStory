@@ -1,0 +1,8 @@
+{
+  "manifest_version":3,
+  "name":"JourStory YouTube Share",
+  "description":"Choose a YouTube video and open its share form in JourStory. No background tracking.",
+  "version":"1.0.0",
+  "permissions":["activeTab"],
+  "action":{"default_title":"Share this YouTube video with JourStory","default_popup":"popup.html"}
+}
