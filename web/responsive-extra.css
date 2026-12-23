@@ -245,3 +245,11 @@ label.sharing-check>input[type=checkbox] {inline-size:20px;block-size:20px;min-i
 .spotify-open {font-size:.73rem;min-height:44px;justify-content:flex-start;padding:4px 8px}
 .spotify-mobile {display:none;margin-bottom:16px}
 @media(max-width:950px){.spotify-mobile {display:block}}
+
+/* Device notification preferences: same calm, responsive controls as privacy settings. */
+#push-consent{display:grid;gap:12px;margin:16px 0}
+#push-consent fieldset{border:1px solid var(--edge);border-radius:16px;padding:12px 16px;min-width:0;margin:0}
+#push-consent legend{font-weight:650;padding:0 6px}
+#push-consent fieldset .legal-check{margin:8px 0}
+#push-consent .primary{justify-self:start}
+@media(max-width:520px){#push-consent .primary{width:100%;justify-self:stretch}#push-consent fieldset{padding:10px 12px}}

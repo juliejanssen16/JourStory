@@ -17,7 +17,7 @@ function dmView(d){
 async function dmRead(chat){
  if(document.hidden||state.view!=='messages'||dmPeerId!==chat.peer.id)return;
  const ids=chat.messages.filter(m=>m.author!==state.me.id&&!m.seen).map(m=>m.id);
- if(ids.length)try{await api('/dm/'+chat.peer.id+'/read','POST',{ids})}catch{}
+ if(ids.length)try{await api('/dm/'+chat.peer.id+'/read','POST',{ids});if(typeof pushRefresh==='function')pushRefresh(true)}catch{}
 }
 async function dmLoad(seq){
  const d=await api('/dm');if(seq!==state.seq)return;
