@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
+import {voiceDecode} from '../supabase/functions/jourstory/voice-notes.js';
+const e=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+let dialogBody='';const ctx={e,document:{addEventListener(){}},state:{voiceAvailable:true},dialog:(t,b)=>{dialogBody=b},btoa,Uint8Array,DataView,Math,Number,Date};vm.createContext(ctx);vm.runInContext(fs.readFileSync('web/voice-notes-ui.js','utf8'),ctx);
+const waveform=new Float32Array(48000).fill(.25),result=ctx.voiceWav([waveform],48000);assert.equal(result.bytes.length,32044);assert.equal(result.durationMs,1000);assert.equal(voiceDecode(ctx.voiceEncode(result.bytes)).durationMs,1000);
+assert.throws(()=>ctx.voiceWav([new Float32Array(48000*31)],48000));
+const markup=ctx.voiceComposer();assert.match(markup,/Record voice note/);assert.match(markup,/Stop recording/);assert.match(markup,/Discard/);assert.doesNotMatch(markup,/type="file"|src=/);
+const player=ctx.voicePlayer({id:'asset',durationMs:1200});assert.match(player,/data-voice-path="\/media\/voice\/asset"/);assert.match(player,/Load &amp; play/);assert.doesNotMatch(player,/<audio|src=/);
+ctx.state.voiceAvailable=false;assert.equal(ctx.voiceComposer(),'');
+console.log('Verified local resampling/PCM header, 30s limit, explicit record/stop/discard, no file upload or audio preload, owner-disabled UI.');

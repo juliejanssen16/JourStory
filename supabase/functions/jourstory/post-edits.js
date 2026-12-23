@@ -1,3 +1,4 @@
+import {voiceHas} from './voice-notes.js';
 import {syncMentions} from './mentions.js';
 // Strong review boundary: likes/saves/reactions move out of public tables, while
 // comments are hidden by the recursive visibility rule until their own author
@@ -31,7 +32,7 @@ export async function updatePostText(env,post,profile,d){
  if(post.author!==id||post.hidden!==0&&Number(post.hidden)!==0)return peError('Only the author can edit a visible post.',403);
  if(!postRevisionMatches(post,d?.revision))return peError('This post has changed. Refresh it before editing.',409);
  if(d.confirmEdit!==true||d.privacyReviewed!==true)return peError('Review the edit and interaction approval notice.');
- if(typeof d.text!=='string'||d.text.trim().length>1800||(!d.text.trim()&&!post.image_key&&!post.gif_id))return peError('Write up to 1,800 characters or keep the existing photo/GIF.');
+ if(typeof d.text!=='string'||d.text.trim().length>1800||(!d.text.trim()&&!post.image_key&&!post.gif_id&&!await voiceHas(db,'post',post.id)))return peError('Write up to 1,800 characters or keep the existing photo/GIF.');
  const text=d.text.trim();if(text===post.body)return peJson({ok:true,unchanged:true,revision:rev});
  if(await peFirst(db,"SELECT 1 FROM reports WHERE target_type='post' AND target_id=? AND status='open' LIMIT 1",post.id))return peError('This post is under moderation review. It cannot be edited right now.',409);
  // Enforce a predictable edit cooldown, independent of client clocks.
