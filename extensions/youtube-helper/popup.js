@@ -1,6 +1,6 @@
 'use strict';
 // Browser tab URL metadata only, by a toolbar click. No YouTube content script,
-// no history/cookie permission, no background worker and no direct network API.
+// no history/cookie permission, no background observation and no direct network API.
 function videoId(raw){
  try{const u=new URL(raw);if(u.protocol!=='https:'||u.username||u.password||u.port)return null;
  const host=u.hostname.toLowerCase();let id=null;
@@ -13,9 +13,10 @@ function videoId(raw){
  }catch{return null}
 }
 const status=document.querySelector('#status'),share=document.querySelector('#share');
-let selected=null;
+let selected=null,selectedTitle="";
 (async()=>{try{const [tab]=await chrome.tabs.query({active:true,currentWindow:true});selected=videoId(tab?.url);
  if(!selected){status.textContent='Open a YouTube video first, then click this helper.';return}
- status.textContent='Video ready. Nothing is shared until you confirm inside JourStory.';share.disabled=false;
+ selectedTitle=String(tab?.title||'').replace(/\s*[-–—]\s*YouTube\s*$/i,'').trim().slice(0,100);if(selectedTitle==='YouTube')selectedTitle='';
+ status.textContent=selectedTitle?'Ready to share: '+selectedTitle:'Video ready. Click Share to choose this public video.';share.disabled=false;
 }catch{status.textContent='Could not read the selected tab.'}})();
-share.addEventListener('click',async()=>{if(!selected)return;share.disabled=true;try{await chrome.tabs.create({url:'https://jourstory.nl/#youtube-share='+selected});window.close()}catch{status.textContent='Could not open JourStory. Please try again.';share.disabled=false}});
+share.addEventListener('click',async()=>{if(!selected)return;share.disabled=true;try{const result=await chrome.runtime.sendMessage({type:'jourstory-quick-start',videoId:selected,title:selectedTitle});if(!result?.ok)throw Error('Could not start share');window.close()}catch{status.textContent='Could not open JourStory. Please try again.';share.disabled=false}});

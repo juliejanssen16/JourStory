@@ -1,7 +1,7 @@
 /* The current manually selected public video, never actual YouTube history or
    inferred playback. Desktop helper forwards a selected tab URL only after a
    user click; mobile users paste a link. No third-party embeds or API requests. */
-let youtubeItems=[],youtubeLast=0,youtubeBusy=false,youtubeTimer=null,youtubeGeneration=0,youtubePending=null;
+let youtubeItems=[],youtubeLast=0,youtubeBusy=false,youtubeTimer=null,youtubeGeneration=0,youtubePending=null,youtubeQuickBusy=false;
 const youtubeIdValid=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{11}$/.test(id);
 function youtubeVideoId(raw){
  try{const u=new URL(String(raw).trim());if(u.protocol!=='https:'||u.username||u.password||u.port)return null;
@@ -68,11 +68,12 @@ function youtubeDialog(prefill=null){
  '<form id="youtube-share-form"><label class="field">Public YouTube video link<input name="url" type="url" required placeholder="https://www.youtube.com/watch?v=…" value="'+e(id?youtubeUrl(id):'')+'"></label><label class="field">Video title (optional, enter yourself)<input name="title" maxlength="100" placeholder="What are you watching?"></label><label class="field">Share for<select name="minutes"><option value="15">15 minutes</option><option value="30" selected>30 minutes</option><option value="60">1 hour</option></select></label><label class="legal-check"><input type="checkbox" name="reviewed" required> I choose this public video, have permission to share it, and confirm it is not private, unlisted, prohibited or revealing sensitive personal information.</label><p class="error-text" role="alert"></p><button class="primary" type="submit">Share my current video</button></form>')+
  '<div class="dialog-actions">'+'<button class="secondary" type="button" data-youtube-action="stop">Stop current video sharing</button>'+'<button class="danger-button" type="button" data-youtube-action="disconnect">Turn off watching activity</button></div>':
  '<form id="youtube-enable-form"><label class="legal-check"><input type="checkbox" name="consent" required> I explicitly choose mutual-only adult video sharing. I understand the video title/link may reveal my interests and can be copied by the recipients. I will not share sensitive information. I can stop or disable sharing at any time.</label><p class="error-text" role="alert"></p><button type="submit" class="primary">Enable Now Watching</button></form>')+
- '<hr><h3>Desktop browser helper</h3><p>Optional: while on a YouTube video, click the helper to open this form with the selected link. No YouTube or JourStory account credentials are passed to it.</p><a class="secondary" href="./jourstory-youtube-helper.zip" download>Download free Chrome helper</a><details><summary>Install on Chrome or Edge</summary><ol><li>Download and extract the ZIP.</li><li>Open your browser’s extensions page.</li><li>Enable Developer mode and choose Load unpacked.</li><li>Select the extracted folder containing manifest.json.</li><li>Open a YouTube video, then click JourStory YouTube Share and confirm the share here.</li></ol><p>The helper reads only the selected tab address when clicked. It does not monitor videos in the background.</p></details><div class="dialog-actions"><button class="secondary" type="button" data-action="close">Done</button></div>');
+ '<hr><h3>Desktop browser helper</h3><p>Optional: while on a YouTube video, click the helper and Share public video now. If sharing is already enabled, it shares the link for 30 minutes without this form. No YouTube or JourStory account credentials are passed to it.</p><a class="secondary" href="./jourstory-youtube-helper.zip" download>Download free Chrome helper</a><details><summary>Install on Chrome or Edge</summary><ol><li>Download and extract the ZIP.</li><li>Open your browser’s extensions page.</li><li>Enable Developer mode and choose Load unpacked.</li><li>Select the extracted folder containing manifest.json.</li><li>Open a public YouTube video, click JourStory YouTube Share, then Share public video now. Existing sharing consent is required; the link expires after 30 minutes.</li></ol><p>The helper reads only the selected tab address and browser title when clicked. It does not monitor videos in the background. Existing installations must replace their extracted extension files with the new ZIP and reload in the extensions page.</p></details><div class="dialog-actions"><button class="secondary" type="button" data-action="close">Done</button></div>');
 }
 async function youtubeOpenPending(){
  const id=typeof JSAuth.consumeYoutubeShare==='function'?JSAuth.consumeYoutubeShare():null;
- if(youtubeIdValid(id)&&state.me&&!state.protectedEnrollment)youtubeDialog(id);
+ if(youtubeIdValid(id)&&state.me&&!state.protectedEnrollment){youtubeDialog(id);return}
+ youtubeRequestQuick();
 }
 document.addEventListener('click',async ev=>{
  const b=ev.target.closest('[data-youtube-action]');if(!b)return;ev.preventDefault();ev.stopImmediatePropagation();
@@ -98,3 +99,28 @@ document.addEventListener('submit',async ev=>{
  }catch(err){f.querySelector('.error-text').textContent=err.message}finally{b.disabled=false}
 },true);
 window.addEventListener?.('jourstory-youtube-share',()=>{if(state.me&&!state.protectedEnrollment)void youtubeOpenPending()});
+
+// The old #youtube-share link always opens the form. Quick shares can only come
+// from this browser's explicitly clicked extension, via its isolated same-origin
+// bridge, not from a crafted URL or cross-origin message.
+function youtubeRequestQuick(){
+ if(!state.me||state.protectedEnrollment||state.termsRequired||state.suspension||state.privacyPaused||state.communityPaused||document.hidden)return;
+ window.postMessage({type:'jourstory-quick-request'},location.origin);
+}
+function youtubeDiscardQuick(){window.postMessage({type:'jourstory-quick-discard'},location.origin)}
+async function youtubeQuickShare(videoId,title=''){
+ if(!youtubeIdValid(videoId)||youtubeQuickBusy||!state.me||state.protectedEnrollment||state.termsRequired||state.suspension||state.privacyPaused||state.communityPaused||document.hidden)return;
+ if(!youtubeEnabled()||state.me.sensitive_profile){youtubeDialog(videoId);return}
+ const actor=state.me.id;youtubeQuickBusy=true;
+ try{
+  await api('/youtube/activity','POST',{videoId,title:typeof title==='string'?title.slice(0,100):'',minutes:30,publicReviewed:true});
+  if(state.me?.id!==actor)return;
+  youtubePending=null;youtubeInvalidate();toast('Video shared for 30 minutes with opted-in mutuals.');await loadView({quiet:true});void refreshRight();void refreshYoutube(true);
+ }catch(err){if(state.me?.id===actor){toast(err.message);youtubeDialog(videoId)}}
+ finally{youtubeQuickBusy=false}
+}
+window.addEventListener?.('message',event=>{
+ if(event.source!==window||event.origin!==location.origin||event.data?.type!=='jourstory-quick-result')return;
+ void youtubeQuickShare(event.data.videoId,event.data.title);
+});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(state.me&&!state.protectedEnrollment&&!state.termsRequired&&!state.suspension&&!state.privacyPaused&&!state.communityPaused)youtubeRequestQuick();else youtubeDiscardQuick()}});
