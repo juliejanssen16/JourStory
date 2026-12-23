@@ -24,10 +24,11 @@ env.SPOTIFY_FETCH=async(url,opts)=>{
  if(limited)return new Response('{"reason":"QUOTA_EXCEEDED"}',{status:429,headers:{'retry-after':'120'}});
  return playing?Response.json(playing):new Response(null,{status:204});
 };
-const consent={explicitConsent:true,version:'2026-12-23-listening-1'};
+const consent={explicitConsent:true,agreeSpotifyTerms:true,version:'2026-12-23-listening-2'};
 assert.equal((await req('/api/spotify/live')).status,401);
 assert.equal((await req('/api/spotify/start','d','POST',consent)).status,403);
 assert.equal((await req('/api/spotify/start','a','POST',{...consent,explicitConsent:false})).status,400);
+assert.equal((await req('/api/spotify/start','a','POST',{...consent,agreeSpotifyTerms:false})).status,400);
 const start=await ok('/api/spotify/start','a','POST',consent),url=new URL(start.url);
 assert.equal(url.origin,'https://accounts.spotify.com');assert.equal(url.searchParams.get('scope'),'user-read-playback-state');assert.equal(url.searchParams.get('redirect_uri'),'https://jourstory.nl/?spotify=1');
 const state=url.searchParams.get('state');

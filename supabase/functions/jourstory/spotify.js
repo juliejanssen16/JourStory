@@ -1,4 +1,4 @@
-const SPOTIFY_CONSENT='2026-12-23-listening-1';
+const SPOTIFY_CONSENT='2026-12-23-listening-2';
 const SPOTIFY_CALLBACK='https://jourstory.nl/?spotify=1';
 const SPOTIFY_SCOPE='user-read-playback-state';
 const SPOTIFY_TTL=4*86400000, SPOTIFY_POLL=90000;
@@ -103,7 +103,7 @@ export async function spotifyRoute(request,env,profile,termsVersion){
  if((path==='/api/spotify/start'||path==='/api/spotify/finish')&&(await spFirst(db,'SELECT retry_at FROM spotify_limits WHERE slot=1'))?.retry_at>t)return spError('Spotify is temporarily rate limited.',429);
  if(path==='/api/spotify/start'&&method==='POST'){
   let d;try{d=await request.json()}catch{return spError('Invalid request.')}
-  if(d?.explicitConsent!==true||d.version!==SPOTIFY_CONSENT)return spError('Review the optional sharing agreement first.');
+  if(d?.explicitConsent!==true||d.agreeSpotifyTerms!==true||d.version!==SPOTIFY_CONSENT)return spError('Review the optional sharing agreement first.');
   const existing=await spFirst(db,'SELECT expires FROM spotify_connections WHERE profile_id=?',id);if(existing&&existing.expires>t)return spError('Disconnect first to change your Spotify connection.',409);
   const old=await spFirst(db,'SELECT expires FROM spotify_pending WHERE profile_id=?',id);if(old&&old.expires-600000>t-30000)return spError('Wait a moment before reconnecting.',429);
   const state=spRandom(),verifier=spRandom();
