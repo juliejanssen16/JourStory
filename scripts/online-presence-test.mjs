@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict';
+import {handler} from '../supabase/functions/jourstory/core.js';
+import {makeEnv} from './postgres-test-env.mjs';
+const env=await makeEnv(),terms={version:'2026-12-22-safety-5',ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,privacyReviewed:true};
+async function req(path,actor=null,method='GET',data){const r=await handler(new Request('https://jourstory.test'+path,{method,headers:method==='GET'?{}:{'content-type':'application/json','x-jourstory':'1','origin':'https://jourstory.test'},body:method==='GET'?undefined:JSON.stringify(data||{})}),env,actor?{id:actor,email:actor==='a'?'owner@example.test':actor+'@example.test',emailConfirmed:true}:null);return {status:r.status,d:await r.json()}}
+const ok=async(...args)=>{const r=await req(...args);assert.ok(r.status<300,JSON.stringify(r));return r.d};
+async function create(actor){return (await ok('/api/profile',actor,'POST',{handle:'test_'+actor,display_name:'Test '+actor,...terms})).profile;}
+const a=await create('a'),b=await create('b'),c=await create('c'),d=await create('d');
+async function follow(from,to,source,target){const code=(await ok('/api/connection-code',to,'POST',{action:'generate'})).code;await ok('/api/follow/'+target.id,from,'POST',{active:true,code});await ok('/api/connection/'+source.id,to,'POST',{action:'approve'});}
+await follow('a','b',a,b);await follow('b','a',b,a);await follow('c','a',c,a);
+const sync=actor=>ok('/api/presence/sync',actor,'POST',{active:true});
+const enable=actor=>ok('/api/presence/preference',actor,'POST',{enabled:true,noticeReviewed:true});
+assert.equal((await req('/api/presence/sync',null,'POST',{active:true})).status,401);
+assert.deepEqual(a.onlinePresence,{enabled:true,noticed:false});
+assert.deepEqual((await sync('b')).peers,[]);
+await sync('a');assert.equal((await env.pg.query('SELECT * FROM online_presence')).rows.length,0);
+assert.equal((await req('/api/presence/preference','a','POST',{enabled:true})).status,400);
+await enable('a');await enable('c');await enable('d');
+assert.equal((await sync('b')).peers[0].online,false);
+await sync('a');
+let peers=(await sync('b')).peers;assert.deepEqual(peers.map(x=>[x.id,x.online]),[[a.id,true]]);
+assert.deepEqual(Object.keys(peers[0]).sort(),['color','display_name','handle','has_avatar','id','online'].sort());
+assert.equal((await sync('c')).peers.length,0,'One-way follower has no status access');
+assert.equal((await sync('d')).peers.length,0,'Stranger has no status access');
+assert.equal((await sync('a')).peers.length,0,'Unacknowledged mutual has no dot');
+await enable('b');await sync('b');
+assert.deepEqual((await sync('a')).peers.map(p=>[p.id,p.online]),[[b.id,true]]);
+assert.equal((await ok('/api/person/'+a.id,'b')).profile.onlinePresence,undefined);
+assert.ok((await ok('/api/explore','b')).people.every(p=>p.onlinePresence===undefined));
+assert.deepEqual((await ok('/api/export','a')).profile.onlinePresence,{enabled:true,noticed:true});
+const before=(await env.pg.query('SELECT expires FROM online_presence WHERE profile_id=$1',[a.id])).rows[0].expires;
+await sync('a');assert.equal((await env.pg.query('SELECT expires FROM online_presence WHERE profile_id=$1',[a.id])).rows[0].expires,before,'No excessive writes');
+await env.pg.query('UPDATE online_presence SET expires=$1 WHERE profile_id=$2',[Date.now()-1,a.id]);
+assert.equal((await sync('b')).peers[0].online,false);
+assert.equal((await env.pg.query('SELECT * FROM online_presence WHERE profile_id=$1',[a.id])).rows.length,0);
+await sync('a');await ok('/api/presence/stop','a','POST',{});assert.equal((await sync('b')).peers[0].online,false);
+await sync('a');await ok('/api/presence/withdraw','a','POST',{});assert.deepEqual((await sync('b')).peers,[]);await sync('a');assert.equal((await env.pg.query('SELECT * FROM online_presence WHERE profile_id=$1',[a.id])).rows.length,0);
+assert.deepEqual((await ok('/api/export','a')).profile.onlinePresence,{enabled:false,noticed:true});
+await enable('a');await sync('a');await ok('/api/privacy-pause','a','POST',{active:true});assert.deepEqual((await sync('b')).peers,[]);assert.equal((await env.pg.query('SELECT * FROM online_presence WHERE profile_id=$1',[a.id])).rows.length,0);
+await ok('/api/privacy-pause','a','POST',{active:false});await sync('a');await ok('/api/connection/'+b.id,'a','POST',{action:'remove'});assert.deepEqual((await sync('b')).peers,[]);
+await follow('b','a',b,a);await ok('/api/block/'+a.id,'b','POST',{active:true});assert.deepEqual((await sync('b')).peers,[]);
+await env.pg.query("UPDATE signup_control SET mode='public' WHERE slot=1");
+assert.deepEqual(await sync('a'),{available:false,peers:[]});assert.equal((await req('/api/presence/preference','a','POST',{enabled:true,noticeReviewed:true})).status,403);
+await ok('/api/account','a','DELETE',{confirm:'DELETE'});assert.equal((await env.pg.query('SELECT * FROM online_presence WHERE profile_id=$1',[a.id])).rows.length,0);
+const access=(await env.pg.query("SELECT relrowsecurity,has_table_privilege('anon','jourstory.online_presence','SELECT') AS anon_read,has_table_privilege('authenticated','jourstory.online_presence','SELECT') AS auth_read FROM pg_class WHERE oid='jourstory.online_presence'::regclass")).rows[0];assert.deepEqual(access,{relrowsecurity:true,anon_read:false,auth_read:false});
+await env.pg.close();console.log('Verified default-on notice-before-heartbeat, mutual-only audience, opt-out, no timestamp leakage, lease expiry/cleanup and write throttle, revocation, signout, pause, release gate, account export/delete, RLS.');

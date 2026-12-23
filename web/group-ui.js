@@ -1,7 +1,7 @@
 /* Private fixed-roster groups. Reuse existing private DM invalidations. */
 const groupIcons={heart:'♡',flower:'✿',star:'★',moon:'☾',sparkle:'✦',coffee:'☕',rainbow:'🌈',friends:'🫶'};
 let dmGroupId=null,groupFingerprint='',groupInboxFingerprint='',groupBusy=false,groupLastRead=0,groupReadKey='',groupDrafts=new Map();
-const groupRules='Only invited adults with messaging enabled can join. The creator must be an approved mutual follower of each member; other members do not need to follow one another. Everyone can see the exact roster before accepting. Everyone must accept this exact roster before chatting. The roster is fixed. Leaving, declining, ending mutual following with the creator, blocking any participant, disabling messaging, pausing membership or deleting an account closes the group for everyone and deletes its ordinary messages immediately, even before the normal 30-day expiry. Reported evidence remains for up to 30 days. Messages are not end-to-end encrypted. Do not send sensitive information, external links, personal contact details or explicit/illegal material.';
+const groupRules='Only invited adults with messaging enabled can join. The creator must be an approved mutual follower of each member; other members do not need to follow one another. Everyone can see the exact roster before accepting. Everyone must accept this exact roster before chatting. The roster is fixed. Leaving, declining, ending mutual following with the creator, blocking any participant, disabling messaging, pausing membership or deleting an account closes the group for everyone and deletes its ordinary messages immediately, even before the normal 30-day expiry. Reported evidence remains for up to 30 days. Mini emoji reactions show totals and your own choice, not a list of who reacted. Reactions are deleted with the message. Messages are not end-to-end encrypted. Do not send sensitive information, external links, personal contact details or explicit/illegal material.';
 const legacyGroupRules=groupRules.replace('The creator must be an approved mutual follower of each member; other members do not need to follow one another.','All members of this earlier group agreed to mutually follow each other.').replace('ending mutual following with the creator','unfollowing any participant');
 function rulesForGroup(g){return g.creatorOnly?groupRules:legacyGroupRules}
 function groupIcon(name){return groupIcons[name]||'♡'}
@@ -17,10 +17,22 @@ async function groupCreateDialog(){
  dialog('New private group','<form id="dm-group-create-form"><p>'+e(groupRules)+'</p><label class="field">Group name<input name="name" maxlength="48" required placeholder="Friends ✿"></label><label class="field">Group icon<select name="icon">'+Object.entries(groupIcons).map(([v,icon])=>'<option value="'+e(v)+'">'+e(icon+' '+v)+'</option>').join('')+'</select></label><fieldset class="group-picker"><legend>Choose 2–7 mutual followers</legend>'+peers.map(p=>'<label class="legal-check"><input type="checkbox" name="member" value="'+e(p.id)+'"> '+e(p.display_name)+' (@'+e(p.handle)+')</label>').join('')+'</fieldset><p class="fineprint">Only you, as the creator, need to mutually follow each selected member. No blocked pair may share a group.</p><label class="legal-check"><input type="checkbox" name="reviewed" required> I reviewed this fixed roster and understand that ending access closes the group and deletes the ordinary messages for all participants.</label>'+privacySharingCheck()+'<p class="error-text" role="alert"></p><div class="dialog-actions"><button type="button" class="secondary" data-action="close">Cancel</button><button type="submit" class="primary">Send private invitations</button></div></form>');
 }
 function groupRosterMarkup(roster){return '<ul class="group-roster">'+roster.map(p=>'<li><span><strong>'+e(p.display_name)+'</strong> <small>@'+e(p.handle)+'</small></span><small class="fineprint">'+(p.accepted_at?'✓ Accepted':'Awaiting consent')+'</small></li>').join('')+'</ul>'}
+const groupEmojiNames=[['❤️','Love'],['👍','Like'],['🥰','Care'],['😊','Smile'],['😂','Laugh'],['😮','Wow'],['😢','Sad']];
+let groupReactionVersion=0;
+function groupReactionButtons(mid,reactions=[],all=false){
+ return groupEmojiNames.map(([emoji,title])=>{
+  const r=reactions.find(x=>x.emoji===emoji),selected=!!r?.selected,count=Number(r?.count)||0;
+  if(!all&&!count)return '';
+  return '<button type="button" class="comment-react dm-react-chip'+(selected?' selected':'')+'" data-action="dm-group-react" data-id="'+e(mid)+'" data-emoji="'+e(emoji)+'" aria-label="'+e(title+' reaction'+(count?', '+count:'')+(selected?', selected':''))+'" title="'+e(title)+'" aria-pressed="'+selected+'"><span aria-hidden="true">'+emoji+'</span>'+(count?'<span class="reaction-count" aria-hidden="true">'+count+'</span>':'')+'</button>';
+ }).join('');
+}
+function groupReactionMarkup(mid,reactions=[]){
+ return '<div class="dm-reaction-wrap" data-mid="'+e(mid)+'"><div class="dm-react-counts">'+groupReactionButtons(mid,reactions)+'</div><button type="button" class="text-button dm-react-toggle" data-action="dm-group-react-toggle" data-id="'+e(mid)+'" aria-expanded="false">☺ React</button><div class="dm-react-picker" role="group" aria-label="Choose emoji reaction" hidden>'+groupReactionButtons(mid,reactions,true)+'</div></div>';
+}
 function groupThreadMarkup(chat){
  return chat.messages.length?chat.messages.map(m=>{
   const p=chat.roster.find(x=>x.id===m.author),mine=m.author===state.me.id;
-  return '<article class="dm-message '+(mine?'mine':'theirs')+'"><div class="dm-bubble"><strong class="group-author">'+e(mine?'You':p?.display_name||'Member')+'</strong>'+(m.body?'<p>'+e(m.body)+'</p>':'')+(m.gif_id?gifMarkup(m.gif_id):'')+'<small>'+e(new Date(m.created).toLocaleString())+'</small></div><div class="dm-msg-actions">'+(mine?'<button class="text-button" type="button" data-action="dm-group-delete-message" data-id="'+e(m.id)+'">Delete for group</button>':'<button class="text-button" type="button" data-action="dm-group-report" data-id="'+e(m.id)+'">Report</button>')+'</div></article>';
+  return '<article class="dm-message '+(mine?'mine':'theirs')+'"><div class="dm-bubble"><strong class="group-author">'+e(mine?'You':p?.display_name||'Member')+'</strong>'+(m.body?'<p>'+e(m.body)+'</p>':'')+(m.gif_id?gifMarkup(m.gif_id):'')+'<small>'+e(new Date(m.created).toLocaleString())+'</small></div>'+groupReactionMarkup(m.id,m.reactions||[])+'<div class="dm-msg-actions">'+(mine?'<button class="text-button" type="button" data-action="dm-group-delete-message" data-id="'+e(m.id)+'">Delete for group</button>':'<button class="text-button" type="button" data-action="dm-group-report" data-id="'+e(m.id)+'">Report</button>')+'</div></article>';
  }).join(''):'<div class="dm-empty"><h3>Say hello ♡</h3><p>Your private group is ready.</p></div>';
 }
 function groupRender(chat){
@@ -45,9 +57,9 @@ async function groupLoad(seq){
 }
 async function groupPoll(force=false,signal=false){
  if(groupBusy||document.hidden||state.view!=='messages'||!dmGroupId||!state.me||state.termsRequired||state.privacyPaused||state.suspension||state.communityPaused||document.querySelector('#dialog[open],#cookie-dialog[open]'))return;
- if(!force&&!signal&&Date.now()-dmLastPoll<10000)return;if(!force&&main.querySelector('button:disabled'))return;
- groupBusy=true;dmLastPoll=Date.now();const id=dmGroupId,seq=state.seq,actor=state.me.id;
- const current=()=>!document.hidden&&state.view==='messages'&&state.seq===seq&&dmGroupId===id&&state.me?.id===actor;
+ if(!force&&!signal&&Date.now()-dmLastPoll<10000)return;if(!force&&(main.querySelector('button:disabled')||main.querySelector('.dm-react-picker:not([hidden])')))return;
+ groupBusy=true;dmLastPoll=Date.now();const id=dmGroupId,seq=state.seq,actor=state.me.id,reactionVersion=groupReactionVersion;
+ const current=()=>!document.hidden&&state.view==='messages'&&state.seq===seq&&dmGroupId===id&&state.me?.id===actor&&groupReactionVersion===reactionVersion;
  try{const chat=await api('/groups/'+id);if(!current())return;const stamp=JSON.stringify(chat);
   if(stamp!==groupFingerprint){const thread=main.querySelector('.group-thread');if(thread&&chat.group.state==='active'){const top=thread.scrollTop,bottom=thread.scrollHeight-top-thread.clientHeight<60;thread.innerHTML=groupThreadMarkup(chat);thread.scrollTop=bottom?thread.scrollHeight:top;groupFingerprint=stamp}else groupRender(chat)}
   await groupRead(chat);
@@ -60,6 +72,19 @@ async function groupAction(a,b){
  if(a==='dm-group-back'){groupReset();go('messages');return}
  if(a==='dm-group-refresh')return groupPoll(true);
  if(a==='dm-group-leave'){if(!confirm('Close this group for everyone? All ordinary group messages are deleted immediately. Report concerning messages first. This cannot be undone.'))return;await api('/groups/'+b.dataset.id+'/leave','POST',{confirm:true});await groupPoll(true);return}
+ if(a==='dm-group-react-toggle'){
+  const wrap=b.closest('.dm-reaction-wrap'),picker=wrap.querySelector('.dm-react-picker'),open=picker.hidden;
+  main.querySelectorAll('.dm-react-picker').forEach(x=>{x.hidden=true;x.parentElement.querySelector('.dm-react-toggle').setAttribute('aria-expanded','false')});
+  picker.hidden=!open;b.setAttribute('aria-expanded',String(open));if(open)picker.querySelector('button')?.focus();return;
+ }
+ if(a==='dm-group-react'){
+  const gid=dmGroupId,actor=state.me?.id,seq=state.seq,wrap=b.closest('.dm-reaction-wrap'),mid=b.dataset.id;
+  groupReactionVersion++;
+  const response=await api('/groups/'+gid+'/reaction','POST',{message:mid,emoji:b.getAttribute('aria-pressed')==='true'?null:b.dataset.emoji});
+  if(dmGroupId!==gid||state.me?.id!==actor||state.seq!==seq||!wrap.isConnected)return;
+  wrap.outerHTML=groupReactionMarkup(mid,response.reactions);dmLastPoll=0;
+  main.querySelector('[data-mid="'+mid+'"]')?.querySelector('.dm-react-toggle')?.focus({preventScroll:true});return;
+ }
  if(a==='dm-group-report'){report('group-message',b.dataset.id);return}
  if(a==='dm-group-delete-message'){if(!confirm('Delete your message for the entire group? Reported copies may remain for safety review.'))return;await api('/groups/'+dmGroupId+'/delete-message','POST',{id:b.dataset.id,confirm:true});await groupPoll(true)}
 }

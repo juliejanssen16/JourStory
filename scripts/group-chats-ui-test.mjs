@@ -8,4 +8,12 @@ markup=ctx.groupInboxMarkup([{id:'g',name:'Sensitive group name',state:'closed',
 assert.match(ctx.groupRosterMarkup([{id:'a',display_name:'<script>',handle:'test',accepted_at:1},{id:'b',display_name:'Friend',handle:'friend'}]),/Awaiting consent/);
 markup=ctx.groupThreadMarkup({roster:[{id:'b',display_name:'Friend'}],messages:[{id:'one',author:'a',body:'<script>',created:1},{id:'two',author:'b',body:'Hi',created:2,gif_id:'heart'}]});assert.match(markup,/&lt;script&gt;/);assert.match(markup,/dm-group-delete-message" data-id="one"/);assert.match(markup,/dm-group-report" data-id="two"/);assert.doesNotMatch(markup,/dm-group-delete-message" data-id="two"/);
 assert.match(ctx.rulesForGroup({creatorOnly:true}),/other members do not need to follow one another/);assert.match(ctx.rulesForGroup({creatorOnly:false}),/All members of this earlier group agreed/);
-console.log('Verified group rendering, escaped labels/text, unread and closed privacy, participant consent labels, sender-only delete and participant report.');
+let reactions=ctx.groupReactionMarkup('m',[{emoji:'😊',count:2,selected:true},{emoji:'❤️',count:1,selected:false}]);
+assert.match(reactions,/data-action="dm-group-react"/);assert.match(reactions,/data-emoji="😊" aria-label="Smile reaction, 2, selected"/);
+assert.match(reactions,/aria-label="Love reaction, 1" title="Love" aria-pressed="false"/);assert.match(reactions,/aria-label="Choose emoji reaction" hidden/);
+assert.match(markup,/data-action="dm-group-react-toggle" data-id="one"/);assert.match(markup,/data-action="dm-group-react-toggle" data-id="two"/);
+const calls=[],wrap={isConnected:true,outerHTML:''};ctx.main={querySelector(){return null}};ctx.api=async(path,method,data)=>{calls.push({path,method,data});return{reactions:[{emoji:'😊',count:1,selected:true}]}};ctx.state.seq=1;vm.runInContext("dmGroupId='g';let dmLastPoll=0;",ctx);
+await ctx.groupAction('dm-group-react',{dataset:{id:'m',emoji:'😊'},getAttribute:()=> 'false',closest:()=>wrap});
+assert.equal(calls[0].path,'/groups/g/reaction');assert.equal(calls[0].data.message,'m');assert.equal(calls[0].data.emoji,'😊');assert.match(wrap.outerHTML,/Smile reaction, 1, selected/);
+await ctx.groupAction('dm-group-react',{dataset:{id:'m',emoji:'😊'},getAttribute:()=> 'true',closest:()=>wrap});assert.equal(calls[1].data.emoji,null);
+console.log('Verified group rendering, escaped labels/text, unread and closed privacy, participant consent labels, sender-only delete, participant report, group reaction picker/counts/own selection and toggle request.');

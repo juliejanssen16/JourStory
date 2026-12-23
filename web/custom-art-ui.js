@@ -1,6 +1,6 @@
 /* Private uploaded art. Only visible/static artwork fetches automatically; animated art is opt-in. */
 const artMarkerUI=id=>typeof id==='string'?id.match(/^art:([es]):([pg]):([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/):null;
-const artJobs=new Map();let artLibraryState=null,artObserve=null;
+const artJobs=new Map();let artLibraryState=null,artObserve=null,artReturnToPost=false;
 function artMarkup(id,override='',label=''){
  const m=artMarkerUI(id);if(!m)return '';
  const kind=m[1]==='e'?'emoji':'sticker',motion=m[2]==='g',path=override||'/media/art/'+m[3],report=path.startsWith('/media/art-report/');
@@ -48,7 +48,7 @@ async function artPicker(control){
 }
 async function artLibrary(){
  const d=await api('/art');artLibraryState=d;
- dialog('My emoji & stickers','<p>Personal artwork can be reused in posts, comments, direct messages and group messages. It is not a public emoji pack. Others can see an item only through shared content they can access.</p><div class="notice-box">PNG or WebP (converted to still PNG) and moving GIF. Up to 256 × 256, 512 KiB, 40 frames, 12 seconds. 20 items per member, 20 MiB beta-wide. Animated uploads never autoplay.</div>'+
+ dialog('My emoji & stickers',(artReturnToPost?'<div class="dialog-actions"><button type="button" class="secondary" data-action="compose">← Back to post draft</button></div>':'')+'<p>Personal artwork can be reused in posts, comments, direct messages and group messages. It is not a public emoji pack. Others can see an item only through shared content they can access.</p><div class="notice-box">PNG or WebP (converted to still PNG) and moving GIF. Up to 256 × 256, 512 KiB, 40 frames, 12 seconds. 20 items per member, 20 MiB beta-wide. Animated uploads never autoplay.</div>'+
  (state.admin?'<div class="dialog-actions"><button type="button" class="secondary" data-art-action="owner">Owner settings</button></div>':'')+
  (!d.available?'<p class="notice-box">Custom artwork is paused. Existing library items can still be removed or exported. The owner must enable this feature in the reviewed invite-only beta.</p>':'<form id="art-upload-form"><div class="field"><label>Artwork name<input name="label" required maxlength="48" placeholder="Little heart"></label></div><div class="field"><label>Display type<select name="kind"><option value="e">Small emoji</option><option value="s">Large sticker</option></select></label></div><div class="field"><label>Image file<input name="image" type="file" accept="image/png,image/webp,image/gif" required></label></div><label class="legal-check"><input name="artReviewed" type="checkbox" required> I have the rights to share all parts of this file; it contains no illegal, sexual, exploitative or unsafe material.</label>'+privacySharingCheck()+'<p class="error-text" role="alert"></p><button class="primary" type="submit">Add to my library</button></form>')+
  '<h3>My artwork · '+d.assets.length+'/20</h3>'+(d.assets.length?'<div class="art-library-grid">'+d.assets.map(a=>'<article class="art-library-card">'+artMarkup(a.marker,a.media,a.label)+'<strong>'+e(a.label)+'</strong><small>'+e(a.kind==='e'?'Emoji':'Sticker')+(a.format==='g'?' · animated':' · still')+'</small><button type="button" class="danger-button" data-art-action="delete" data-id="'+e(a.id)+'">Remove</button></article>').join('')+'</div>':'<p class="fineprint">No custom artwork yet.</p>'));
@@ -70,7 +70,7 @@ document.addEventListener('click',async ev=>{
  const b=ev.target.closest('[data-art-action],[data-art-play]');if(!b)return;ev.preventDefault();
  try{if(b.hasAttribute('data-art-play')){const card=b.closest('[data-art-card]');if(!card)return;if(artJobs.has(card)){artStop(card);return}await artPlay(card);return}
   switch(b.dataset.artAction){
-   case 'library':return await artLibrary();
+   case 'library':artReturnToPost=!!document.querySelector('#dialog[open] #post-form');return await artLibrary();
    case 'owner':return artOwner();
    case 'delete':if(confirm('Remove this artwork from your library and every place it was shared? Previous content stays, with the artwork marked unavailable. Copies others saved and specific safety-report evidence cannot be recalled.')){await api('/art/'+encodeURIComponent(b.dataset.id),'DELETE');artClearMedia();toast('Artwork removed.');await artLibrary();artRefreshPickers();}return;
    case 'disable':if(confirm('Pause custom artwork sharing and display? Existing library files remain private.')){await api('/art/owner','POST',{enabled:false});artClearMedia();await artLibrary();artRefreshPickers();}return;

@@ -1,0 +1,7 @@
+.avatar[data-online-presence]::after{content:'';position:absolute;z-index:2;right:9%;bottom:9%;width:25%;height:25%;min-width:9px;min-height:9px;box-sizing:border-box;border:2px solid var(--card);border-radius:50%;background:#697583;pointer-events:none}
+.avatar[data-online-presence=online]::after{background:#23934e}
+.presence-notice{margin-bottom:16px;border-color:var(--rose-dark)}
+.presence-notice h2{font-size:1.04rem;margin-bottom:8px}
+.presence-notice p{font-size:.87rem}
+.presence-side[hidden]{display:none}
+.presence-side .side-person button{width:100%}

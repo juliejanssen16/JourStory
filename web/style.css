@@ -320,3 +320,27 @@
 .plan-thread article{padding:10px 12px;background:var(--soft2);border:1px solid var(--edge);border-radius:12px;min-width:0}
 .plan-thread article p{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .plan-thread article small{color:var(--muted)}
+
+/* Shared scrapbook: paper-like albums and photo cards without exposing a public gallery. */
+.sb-intro{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;margin-bottom:16px}
+.sb-intro h2{margin-top:0}.sb-album-grid,.sb-memory-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:16px;margin-bottom:18px}
+.sb-album-card{font:inherit;text-align:center;padding:18px 12px;border:1px solid var(--line,#f1dce4);border-radius:16px;background:var(--card,#fff);color:inherit;display:grid;justify-items:center;gap:8px;cursor:pointer;min-height:145px;overflow-wrap:anywhere}
+.sb-album-cover{display:grid;place-items:center;width:84px;height:68px;font-size:30px;border-radius:10px;background:linear-gradient(145deg,#fbd7e8,#e3d8fb);box-shadow:0 3px 8px #99608018}
+.sb-album-card small,.sb-photo-caption small{font-size:.8rem;color:var(--muted)}
+.sb-memory{padding:10px 10px 14px;overflow:hidden}.sb-photo-frame{aspect-ratio:4/3;background:#f8edf3;display:grid;place-items:center;border-radius:12px;overflow:hidden}
+.sb-photo-frame img{width:100%;height:100%;object-fit:contain;display:block}.sb-photo-caption{padding:10px 5px 5px;overflow-wrap:anywhere}.sb-photo-caption p{white-space:pre-wrap;margin:0 0 7px}.sb-memory-actions{display:flex;justify-content:flex-end;align-items:center;min-height:40px}
+.sb-roster,.sb-select{max-height:230px;overflow:auto;padding:10px;border:1px solid var(--line,#f1dce4);border-radius:10px}.sb-roster{list-style:none;padding-left:14px}.sb-roster li{margin:8px 0;overflow-wrap:anywhere}.sb-roster small{float:right;color:var(--muted)}
+.sb-photo-preview img,.sb-evidence-photo{display:block;max-width:100%;max-height:38vh;object-fit:contain;border-radius:12px;margin:10px auto}
+.sb-empty{text-align:center;padding:28px 12px}.sb-report-photo{margin-top:8px}
+@media(max-width:480px){.sb-album-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.sb-memory-grid{grid-template-columns:1fr;gap:12px}.sb-intro>.primary{width:100%}.sb-roster small{float:none;display:block}}
+
+/* Composer lives in a modal instead of taking up a permanent feed card. */
+.page-head .feed-page-actions{display:flex;flex:0 1 auto;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.feed-page-actions .primary{white-space:nowrap;min-height:44px}
+#dialog:has(#post-form){width:min(660px,calc(100vw - 20px))}
+#dialog .composer{margin:0;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none}
+#dialog .compose-top{align-items:flex-start}
+#dialog .compose-main{min-width:0}
+#dialog .composer textarea{min-height:132px}
+.compose-draft-note{margin-top:10px;color:var(--muted)}
+@media(max-width:480px){.page-head .feed-page-actions{flex:1 1 100%;justify-content:space-between}#dialog .compose-top>.avatar{display:none}#dialog .compose-main{width:100%}}

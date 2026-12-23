@@ -1,0 +1,24 @@
+/* Our little world: generous, themed cards shared by desktop and phone. */
+.world-hero {background:linear-gradient(130deg,var(--card),var(--soft2));position:relative;overflow:hidden;padding:clamp(22px,4vw,36px);margin-bottom:20px;isolation:isolate}
+.world-hero h2 {max-width:16ch;margin:9px 0 12px;font-size:clamp(1.8rem,4vw,2.7rem);letter-spacing:-.055em}
+.world-hero h2 em {font-family:Georgia,serif;font-weight:400;color:var(--rose-dark)}
+.world-hero p:last-child {max-width:46ch}
+.world-hero-sparkle {position:absolute;font-size:clamp(5rem,15vw,9rem);color:var(--soft);opacity:.85;right:6%;top:6%;z-index:-1;line-height:1}
+.world-features {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:15px;margin-bottom:20px}
+.world-feature {display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding:22px;min-width:0}
+.world-feature-icon {display:grid;place-items:center;inline-size:60px;block-size:60px;font-size:2rem;border-radius:20px;background:var(--soft)}
+.world-feature h2 {font-size:1.26rem;margin:0}
+.world-feature p:not(.world-tag) {font-size:.9rem;flex:1}
+.world-tag {color:var(--rose-dark);font-weight:700;font-size:.73rem;line-height:1.35;letter-spacing:.025em}
+.world-feature>.primary {width:100%;margin-top:auto}
+.world-privacy {display:flex;gap:14px;align-items:flex-start}
+.world-privacy>span {display:grid;place-items:center;flex:none;width:38px;height:38px;border-radius:12px;font-size:1.4rem;background:var(--soft);color:var(--rose-dark)}
+.world-privacy h2 {font-size:1rem;margin:0 0 5px}
+.world-privacy p {font-size:.85rem}
+.mobile-world {min-height:44px;min-width:44px;border-radius:11px;color:var(--rose-dark);background:var(--soft2);border:1px solid var(--edge);font-size:.76rem;font-weight:700;padding:5px 8px;white-space:nowrap;align-items:center;justify-content:center;gap:4px}
+.mobile-world[hidden]{display:none}
+.mobile-world.active{background:var(--soft);border-color:var(--rose-dark)}
+@media(max-width:650px){.mobile-world:not([hidden]){display:inline-flex}.world-feature{padding:18px}.world-hero-sparkle{opacity:.5}}
+@media(max-width:360px){.mobile-header .mobile-world{padding-inline:6px;min-width:44px}}
+@media(min-width:651px){.mobile-world{display:none}}
+@media(max-width:650px) and (min-height:431px){html{scroll-padding-top:calc(var(--reel-header-height,132px) + 10px)}}

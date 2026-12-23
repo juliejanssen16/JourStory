@@ -1,0 +1,17 @@
+import vm from 'node:vm';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const e=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+let dialog;const ctx={e,head:(title,desc,buttons)=>'<h1>'+e(title)+'</h1><p>'+e(desc)+'</p>'+buttons,state:{me:{id:'a'},view:'scrapbooks',seq:1},document:{addEventListener(){}},setInterval(){},dialog:(title,body)=>dialog={title,body},privacySharingCheck:()=>'<input name="privacyReviewed">',api:async()=>({available:true,peers:[{id:'b',handle:'<script>'}]})};
+vm.createContext(ctx);vm.runInContext(fs.readFileSync('web/scrapbooks-ui.js','utf8'),ctx);
+assert.match(ctx.sbListMarkup({available:false}),/Scrapbooks are paused/);
+assert.match(ctx.sbListMarkup({available:true,albums:[{id:'<script>',title:'<b>',roster_size:2,accepted_at:0}]}),/&lt;b&gt;/);
+assert.match(ctx.sbListMarkup({available:true,albums:[]}),/Our little world/);
+const album={id:'album',title:'Tiny album',owner:'b',roster_size:2,accepted_at:null};
+const roster=[{id:'a',handle:'person_a',accepted_at:null},{id:'b',handle:'person_b',accepted_at:1}];
+let markup=ctx.sbAlbumMarkup({album,roster,active:false,rosterKey:'a,b',memories:[]});
+assert.match(markup,/Accept invitation/);assert.match(markup,/Report album title/);assert.doesNotMatch(markup,/Add a memory|data-private-media/);
+markup=ctx.sbAlbumMarkup({album:{...album,activated_at:1},roster,active:true,memories:[{id:'pic',caption:'<script>',alt:'<photo>',author:'b',handle:'friend',created:1},{id:'mine',caption:'Own',alt:'pixel',author:'a',handle:'me',created:1}]});
+assert.match(markup,/&lt;script&gt;/);assert.match(markup,/&lt;photo&gt;/);assert.match(markup,/\/media\/scrapbook\/pic/);assert.match(markup,/sb-report-memory" data-id="pic"/);assert.match(markup,/sb-delete-memory" data-id="mine"/);assert.doesNotMatch(markup,/sb-delete-memory" data-id="pic"/);
+await ctx.sbNewDialog();assert.match(dialog.body,/&lt;script&gt;/);assert.match(dialog.body,/exact private roster/);assert.match(dialog.body,/privacyReviewed/);
+console.log('Verified private album cards, pending roster controls, escaped captions/alt, report vs owner deletion, world navigation and consent copy.');

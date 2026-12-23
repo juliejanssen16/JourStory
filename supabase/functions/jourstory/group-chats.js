@@ -2,6 +2,7 @@
 const gcIcons=new Set(['heart','flower','star','moon','sparkle','coffee','rainbow','friends']);
 const gcId=v=>typeof v==='string'&&/^[a-f0-9-]{36}$/.test(v);
 const gcDay=86400000;
+const gcReactionEmojis=new Set(['❤️','👍','🥰','😊','😂','😮','😢']);
 const gcFirst=(db,s,...p)=>db.prepare(s).bind(...p).first();
 const gcRows=async(db,s,...p)=>(await db.prepare(s).bind(...p).all()).results||[];
 const gcRun=(db,s,...p)=>db.prepare(s).bind(...p).run();
@@ -42,6 +43,12 @@ async function gcLocked(db,id,gid){
  await gcFirst(db,'SELECT id FROM chat_groups WHERE id=? FOR UPDATE',gid);
  const g=await gcGroup(db,id,gid);return g?{g,roster:await gcRoster(db,gid)}:null;
 }
+async function gcReactionRows(db,viewer,gid,ids){
+ if(!ids.length)return [];
+ const rows=await gcRows(db,'SELECT r.message,r.emoji,count(*) AS count,bool_or(r.actor=?) AS selected FROM chat_group_reactions r JOIN chat_group_messages m ON m.id=r.message AND m.group_id=r.group_id JOIN chat_group_members u ON u.group_id=r.group_id AND u.profile_id=r.actor WHERE r.group_id=? AND r.message IN ('+ids.map(()=>'?').join(',')+') AND u.accepted_at IS NOT NULL AND m.hidden=0 AND m.expires>? GROUP BY r.message,r.emoji ORDER BY r.message,r.emoji',viewer,gid,...ids,Date.now());
+ return rows.map(({message,emoji,count,selected})=>({message,emoji,count:Number(count),selected:!!selected}));
+}
+function gcReactionList(rows,mid){return rows.filter(r=>r.message===mid).map(({emoji,count,selected})=>({emoji,count,selected}));}
 export async function groupCleanup(env){
  const db=env.DB,t=Date.now();
  await gcRun(db,'DELETE FROM chat_group_messages WHERE expires<=?',t);
@@ -52,7 +59,8 @@ export async function groupCleanup(env){
 export async function groupExport(env,id){
  const db=env.DB,t=Date.now();
  return {groups:await gcRows(db,'SELECT g.id,g.name,g.icon,g.created,g.opened,g.closed_at,g.invite_expires,g.creator_only,m.accepted_at FROM chat_groups g JOIN chat_group_members m ON m.group_id=g.id WHERE m.profile_id=? ORDER BY g.created',id),
- messages:await gcRows(db,'SELECT m.id,m.group_id,m.author,m.body,m.gif_id,m.created,m.expires,m.hidden FROM chat_group_messages m JOIN chat_group_members u ON u.group_id=m.group_id JOIN chat_groups g ON g.id=m.group_id WHERE u.profile_id=? AND m.expires>? AND (m.author=? OR (g.opened IS NOT NULL AND g.closed_at IS NULL AND group_roster_eligible(g.id) AND m.hidden=0)) ORDER BY m.created',id,t,id)};
+ messages:await gcRows(db,'SELECT m.id,m.group_id,m.author,m.body,m.gif_id,m.created,m.expires,m.hidden FROM chat_group_messages m JOIN chat_group_members u ON u.group_id=m.group_id JOIN chat_groups g ON g.id=m.group_id WHERE u.profile_id=? AND m.expires>? AND (m.author=? OR (g.opened IS NOT NULL AND g.closed_at IS NULL AND group_roster_eligible(g.id) AND m.hidden=0)) ORDER BY m.created',id,t,id),
+ reactions:await gcRows(db,'SELECT r.message,r.group_id,r.emoji,r.created FROM chat_group_reactions r JOIN chat_group_messages m ON m.id=r.message AND m.group_id=r.group_id JOIN chat_groups g ON g.id=r.group_id WHERE r.actor=? AND m.hidden=0 AND m.expires>? AND g.opened IS NOT NULL AND g.closed_at IS NULL AND group_roster_eligible(g.id) ORDER BY r.created',id,t)};
 }
 export async function groupEraseAll(env,id){
  const db=env.DB,t=Date.now();
@@ -98,7 +106,7 @@ export async function groupChatRoute(request,env,me,terms,helpers){
   for(const member of ids)await gcRun(db,'INSERT INTO chat_group_members(group_id,profile_id,accepted_at) VALUES(?,?,?)',gid,member,member===id?t:null);
   await gcSignal(db,env,ids);return gcReply({id:gid},201);
  }
- const route=path.match(/^\/api\/groups\/([a-f0-9-]{36})(?:\/(accept|leave|send|read|delete-message))?$/);
+ const route=path.match(/^\/api\/groups\/([a-f0-9-]{36})(?:\/(accept|leave|send|read|delete-message|reaction))?$/);
  if(!route)return gcError('Not found.',404);
  const [,gid,action]=route;
  if(!action&&method==='GET'){
@@ -106,6 +114,8 @@ export async function groupChatRoute(request,env,me,terms,helpers){
   const summary=gcSummary(g,t);
   if(summary.state==='closed')return gcReply({group:summary,roster:[],messages:[]});
   const roster=await gcRoster(db,gid),messages=summary.state==='active'&&g.accepted_at?await gcRows(db,'SELECT id,author,body,gif_id,created,expires FROM chat_group_messages WHERE group_id=? AND expires>? AND hidden=0 ORDER BY created DESC,id DESC LIMIT 100',gid,t):[];
+  const reactions=await gcReactionRows(db,id,gid,messages.map(m=>m.id));
+  for(const m of messages)m.reactions=gcReactionList(reactions,m.id);
   const fresh=await gcGroup(db,id,gid);if(gcState(fresh,Date.now())==='closed')return gcReply({group:{id:gid,state:'closed'},roster:[],messages:[]});
   if(summary.state!==gcState(fresh,Date.now()))return gcError('Group changed. Refresh and try again.',409);
   return gcReply({group:summary,roster,messages:messages.reverse(),rosterKey:gcRosterHash(roster.map(x=>x.id))});
@@ -135,6 +145,20 @@ export async function groupChatRoute(request,env,me,terms,helpers){
   const when=Date.now(),mid=crypto.randomUUID();
   await gcRun(db,'INSERT INTO chat_group_messages(id,group_id,author,body,gif_id,created,expires) VALUES(?,?,?,?,?,?,?)',mid,gid,id,message,d.gifId||null,when,when+30*gcDay);
   await gcSignal(db,env,roster.map(r=>r.id));return gcReply({ok:true,id:mid},201);
+ }
+ if(action==='reaction'){
+  if(!gcId(d.message)||d.emoji!==null&&!gcReactionEmojis.has(d.emoji))return gcError('Choose a supported reaction and available message.');
+  const m=await gcFirst(db,'SELECT id FROM chat_group_messages WHERE id=? AND group_id=? AND hidden=0 AND expires>? FOR UPDATE',d.message,gid,Date.now());
+  if(!m)return gcError('Message unavailable.',404);
+  const previous=await gcFirst(db,'SELECT emoji FROM chat_group_reactions WHERE message=? AND group_id=? AND actor=?',m.id,gid,id);
+  if((previous?.emoji||null)===d.emoji)return gcReply({reactions:gcReactionList(await gcReactionRows(db,id,gid,[m.id]),m.id)});
+  if(d.emoji===null)await gcRun(db,'DELETE FROM chat_group_reactions WHERE message=? AND group_id=? AND actor=?',m.id,gid,id);
+  else{
+   if(await gcLimit(db,id,'dm-reaction',60))return gcError('Please slow down your interactions.',429);
+   await gcRun(db,'INSERT INTO chat_group_reactions(message,group_id,actor,emoji,created) VALUES(?,?,?,?,?) ON CONFLICT(message,actor) DO UPDATE SET emoji=excluded.emoji,created=excluded.created',m.id,gid,id,d.emoji,Date.now());
+  }
+  await gcSignal(db,env,roster.map(r=>r.id));
+  return gcReply({reactions:gcReactionList(await gcReactionRows(db,id,gid,[m.id]),m.id)});
  }
  if(action==='delete-message'){
   if(!gcId(d.id)||d.confirm!==true)return gcError('Choose a message and confirm deletion.');
