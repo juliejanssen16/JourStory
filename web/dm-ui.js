@@ -40,22 +40,26 @@ function dmReactionButtons(mid,reactions=[],all=false){
 function dmReactionMarkup(mid,reactions=[]){
  return '<div class="dm-reaction-wrap" data-mid="'+e(mid)+'"><div class="dm-react-counts">'+dmReactionButtons(mid,reactions)+'</div><button type="button" class="text-button dm-react-toggle" data-action="dm-react-toggle" data-id="'+e(mid)+'" aria-expanded="false">☺ React</button><div class="dm-react-picker" role="group" aria-label="Choose emoji reaction" hidden>'+dmReactionButtons(mid,reactions,true)+'</div></div>';
 }
-const dmSignature=items=>JSON.stringify(items.map(m=>[m.id,m.author,m.body,m.gif_id,m.created,m.author===state.me?.id?!!m.seen:false,m.reactions||[],m.revision,m.edited_at,m.pinned,m.reply]));
+const dmSignature=items=>JSON.stringify(items.map(m=>[m.id,m.author,m.body,m.gif_id,m.created,m.author===state.me?.id?!!m.seen:false,m.reactions||[],m.revision,m.edited_at,m.pinned,m.reply,m.storyReply]));
 function dmReplyQuote(reply){
  if(!reply)return '';
  if(reply.unavailable)return '<div class="dm-quote"><strong>Reply to a message</strong><span>Original message unavailable</span></div>';
  const who=reply.author===state.me?.id?'You':'Them';
  return '<div class="dm-quote"><strong>Replying to '+who+'</strong><span>'+e(reply.changed?'Original was edited after this reply.':(reply.body||'')+(reply.gif_id?' 🖼 GIF sticker':''))+'</span></div>';
 }
+function dmStoryReplyMarkup(reply){
+ if(!reply)return '';
+ return '<div class="dm-quote"><strong>Story reply</strong>'+(reply.id?'<button type="button" class="text-button" data-action="story-open" data-id="'+e(reply.id)+'">View original story</button>':'<span>Original story expired or unavailable</span>')+'</div>';
+}
 function dmPinButton(m){return '<button class="text-button" type="button" data-action="dm-pin" data-id="'+e(m.id)+'" data-active="'+String(!m.pinned)+'" aria-pressed="'+String(!!m.pinned)+'">'+(m.pinned?'Unpin':'Pin for me')+'</button>'}
 function dmReplyButton(m){return '<button class="text-button" type="button" data-action="dm-reply" data-id="'+e(m.id)+'">Reply</button>'}
 function dmEditButton(m){return m.author===state.me.id?'<button class="text-button" type="button" data-action="dm-edit" data-id="'+e(m.id)+'">Edit</button>':''}
 function dmThreadMarkup(items){
- return items.length?items.map(m=>'<article class="dm-message '+(m.author===state.me.id?'mine':'theirs')+'" data-message-id="'+e(m.id)+'" tabindex="-1"><div class="dm-bubble">'+dmReplyQuote(m.reply)+(m.body?'<p>'+e(m.body)+'</p>':'')+(m.gif_id?gifMarkup(m.gif_id):'')+'<small>'+e(new Date(m.created).toLocaleString())+(m.edited_at?' <span class="dm-edited" title="'+e(new Date(m.edited_at).toLocaleString())+'">Edited</span>':'')+(m.author===state.me.id?' <span class="dm-read-label" aria-label="'+(m.seen?'Seen by recipient':'Sent')+'">'+(m.seen?'✓✓ Seen':'✓ Sent')+'</span>':'')+'</small></div>'+dmReactionMarkup(m.id,m.reactions)+'<div class="dm-msg-actions">'+dmReplyButton(m)+dmPinButton(m)+dmEditButton(m)+(m.author!==state.me.id?'<button class="text-button" type="button" data-action="dm-report" data-id="'+e(m.id)+'">Report</button>':'')+'<button class="text-button" type="button" data-action="dm-delete" data-id="'+e(m.id)+'" aria-label="Delete message for both people">Delete</button></div></article>').join(''):'<div class="dm-empty"><h3>Say hello ♡</h3><p>No messages in this chat yet.</p></div>';
+ return items.length?items.map(m=>'<article class="dm-message '+(m.author===state.me.id?'mine':'theirs')+'" data-message-id="'+e(m.id)+'" tabindex="-1"><div class="dm-bubble">'+dmReplyQuote(m.reply)+dmStoryReplyMarkup(m.storyReply)+(m.body?'<p>'+e(m.body)+'</p>':'')+(m.gif_id?gifMarkup(m.gif_id):'')+'<small>'+e(new Date(m.created).toLocaleString())+(m.edited_at?' <span class="dm-edited" title="'+e(new Date(m.edited_at).toLocaleString())+'">Edited</span>':'')+(m.author===state.me.id?' <span class="dm-read-label" aria-label="'+(m.seen?'Seen by recipient':'Sent')+'">'+(m.seen?'✓✓ Seen':'✓ Sent')+'</span>':'')+'</small></div>'+dmReactionMarkup(m.id,m.reactions)+'<div class="dm-msg-actions">'+dmReplyButton(m)+dmPinButton(m)+dmEditButton(m)+(m.author!==state.me.id?'<button class="text-button" type="button" data-action="dm-report" data-id="'+e(m.id)+'">Report</button>':'')+'<button class="text-button" type="button" data-action="dm-delete" data-id="'+e(m.id)+'" aria-label="Delete message for both people">Delete</button></div></article>').join(''):'<div class="dm-empty"><h3>Say hello ♡</h3><p>No messages in this chat yet.</p></div>';
 }
 function dmCompactMessage(m){
  const active=main.querySelector('.dm-thread [data-message-id="'+m.id+'"]');
- return '<article class="dm-compact-message"><strong>'+e(m.author===state.me.id?'You':'Them')+' · '+e(new Date(m.created).toLocaleString())+(m.edited_at?' · Edited':'')+'</strong><p>'+e((m.body||'')+(m.gif_id?' 🖼 GIF sticker':''))+'</p><div class="dm-msg-actions">'+(active?'<button class="text-button" type="button" data-action="dm-jump" data-id="'+e(m.id)+'">Jump to message</button>':'')+dmReplyButton(m)+dmPinButton(m)+dmEditButton(m)+'</div></article>';
+ return '<article class="dm-compact-message"><strong>'+e(m.author===state.me.id?'You':'Them')+' · '+e(new Date(m.created).toLocaleString())+(m.edited_at?' · Edited':'')+'</strong>'+dmStoryReplyMarkup(m.storyReply)+'<p>'+e((m.body||'')+(m.gif_id?' 🖼 GIF sticker':''))+'</p><div class="dm-msg-actions">'+(active?'<button class="text-button" type="button" data-action="dm-jump" data-id="'+e(m.id)+'">Jump to message</button>':'')+dmReplyButton(m)+dmPinButton(m)+dmEditButton(m)+'</div></article>';
 }
 function dmPinsMarkup(pins){return pins.length?pins.map(dmCompactMessage).join(''):'<p class="fineprint">No pinned messages yet. Choose “Pin for me” on any message to keep it handy until it expires.</p>'}
 function dmCurrentMessage(id){return dmRowsById.get(id)||dmSearchRowsById.get(id)}

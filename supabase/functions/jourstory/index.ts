@@ -57,7 +57,7 @@ Deno.serve(async(request:Request)=>{
  const path=original.pathname.replace(/^\/(?:functions\/v1\/)?jourstory(?=\/|$)/,"")||"/";
  if(request.method==="OPTIONS")return origins.includes(origin)?new Response(null,{status:204,headers:cors(origin)}):out(origin,403,{error:"Origin not allowed."});
  if(origin&&!origins.includes(origin))return out(origin,403,{error:"Origin not allowed."});
- if(Number(request.headers.get("content-length")||"0")>2600000)return out(origin,413,{error:"Image or request is too large."});
+ if(Number(request.headers.get("content-length")||"0")>(path==="/api/reels"&&request.method==="POST"?5700000:2600000))return out(origin,413,{error:"Image, video or request is too large."});
  let cron=false;
  if(path==="/api/maintenance-job"&&request.method==="POST"&&!origin){
   const supplied=request.headers.get("x-jourstory-cron")||"";

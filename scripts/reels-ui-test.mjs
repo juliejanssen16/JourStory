@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
+const out={html:''};const ctx={document:{body:{},addEventListener(){}},MutationObserver:class{observe(){}},e:s=>String(s??'').replace(/[<>"&]/g,c=>({'<':'&lt;','>':'&gt;','"':'&quot;','&':'&amp;'}[c])),state:{me:{id:'a'},admin:true},dialog:(title,html)=>{out.title=title;out.html=html},privacySharingCheck:()=>'<input name="privacyReviewed">',main:{innerHTML:''},head:()=>'',restoreComments(){},empty:()=>''};
+vm.createContext(ctx);vm.runInContext(fs.readFileSync('web/reels-ui.js','utf8'),ctx);
+const markup=vm.runInContext("reelMarkup({reel_seconds:1.04,id:'id-x',alt:'<script>'})",ctx);assert.match(markup,/data-reel-path="\/media\/reel\/id-x"/);assert.match(markup,/&lt;script&gt;/);assert.match(markup,/Play clip/);assert.doesNotMatch(markup,/<video|\bsrc=/);
+ctx.reelOpenUpload();assert.match(out.html,/MP4/);assert.match(out.html,/4 MiB/);assert.match(out.html,/name="audienceConfirmed"/);assert.match(out.html,/name="videoReviewed"/);assert.match(out.html,/name="privacyReviewed"/);
+ctx.reelOwnerSettings();assert.match(out.html,/name="monitor"/);assert.match(out.html,/Daily safety check/);
+ctx.reelsView({available:false,enabled:false,posts:[],own:[{id:'p',body:'<script>',created:1,hidden:1}]});assert.match(ctx.main.innerHTML,/Short clips aren’t active right now/);assert.match(ctx.main.innerHTML,/reel-delete-own/);assert.match(ctx.main.innerHTML,/&lt;script&gt;/);assert.doesNotMatch(ctx.main.innerHTML,/reel-upload/);
+const css=fs.readFileSync('web/style.css','utf8'),client=fs.readFileSync('web/client.js','utf8'),csp=fs.readFileSync('web/_headers','utf8');
+assert.match(css,/scroll-snap-type:y proximity/);assert.match(client,/\['reels','reels','Reels'\]/);assert.match(csp,/media-src 'self' blob:/);
+assert.match(fs.readFileSync('web/reels-ui.js','utf8'),/video\.muted=true/);assert.match(fs.readFileSync('web/reels-ui.js','utf8'),/URL\.revokeObjectURL/);
+console.log('Verified private clip placeholders, explicit upload and owner review, paused-state management, escaped markup, snap-scroll navigation, and private blob playback configuration.');
