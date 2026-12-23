@@ -15,13 +15,14 @@ self.addEventListener('push',event=>{
   let data={};try{data=event.data?.json()||{}}catch{}
   const route=safeRoute(data.route),badge=Number.isInteger(data.badge)?Math.max(0,Math.min(999,data.badge)):0;
   // Even malformed payloads can never expose arbitrary text or navigate off-site.
-  await self.registration.showNotification('JourStory',{
+  const test=data.test===true;let displayed=false;
+  try{await self.registration.showNotification('JourStory',{
    body:data.test===true?'Your device notifications are working.':privateMessagePreview(data)|| (typeof data.kind==='string'&&Object.hasOwn(notificationTypes,data.kind)?notificationTypes[data.kind]+' Open JourStory to catch up.':'You have a new update. Open JourStory to catch up.'),
-   icon:'/app-icon-192.png',badge:'/app-icon-192.png',tag:'jourstory-update',data:{route},renotify:false
-  });
+   icon:'/app-icon-192.png',badge:'/app-icon-192.png',tag:test?'jourstory-device-test':'jourstory-update',data:{route},renotify:test||route==='messages'
+  });displayed=true}catch{/* Browser or OS can reject presentation; notify open page for self-test diagnostics. */}
   try{if(badge&&self.navigator.setAppBadge)await self.navigator.setAppBadge(badge);else if(!badge&&self.navigator.clearAppBadge)await self.navigator.clearAppBadge()}catch{}
   const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
-  for(const client of windows)client.postMessage({type:'jourstory-push-refresh'});
+  for(const client of windows){client.postMessage({type:'jourstory-push-refresh'});if(test)client.postMessage({type:'jourstory-push-test-result',displayed});}
  })());
 });
 self.addEventListener('notificationclick',event=>{

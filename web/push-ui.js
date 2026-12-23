@@ -114,7 +114,7 @@ function pushSetBadge(counts){
   const p=total&&pushLocalEnabled?navigator.setAppBadge?.(total):navigator.clearAppBadge?.();if(p?.catch)p.catch(()=>{});
  }
 }
-function pushResetUI(){pushRefreshPending=false;pushHidePreviewOffer();pushResetPopups();pushGeneration++;pushLocalEnabled=false;pushSnapshot=null;pushLast=0;pushSetBadge(null)}
+function pushResetUI(){if(pushTestCurrent?.timer)clearTimeout(pushTestCurrent.timer);pushTestCurrent=null;pushRefreshPending=false;pushHidePreviewOffer();pushResetPopups();pushGeneration++;pushLocalEnabled=false;pushSnapshot=null;pushLast=0;pushSetBadge(null)}
 function pushActive(){return state.me&&!state.termsRequired&&!state.privacyPaused&&!state.suspension&&!state.communityPaused}
 async function pushRefresh(force=false){
  if(!pushActive()){pushResetUI();return false}
@@ -134,6 +134,7 @@ function startPushRefresh(){
  document.addEventListener('visibilitychange',()=>{if(document.hidden){pushHidePopup();pushHidePreviewOffer()}else pushRefresh(true)});
  if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',ev=>{
   if(ev.data?.type==='jourstory-push-refresh')pushRefresh(true);
+  if(ev.data?.type==='jourstory-push-test-result'&&typeof ev.data.displayed==='boolean')pushTestWorkerResult(ev.data.displayed);
   if(ev.data?.type==='jourstory-push-open'&&['messages','activity','connections'].includes(ev.data.route)){if(pushActive()){go(ev.data.route);pushRefresh(true)}}
  });
 }
@@ -149,6 +150,44 @@ async function pushBeforeSignOut(){
  try{const reg=await pushExistingReg(),sub=await reg?.pushManager.getSubscription();if(sub&&state.me)await api('/push/withdraw','POST',{endpoint:sub.endpoint})}catch{}
  try{const marker=pushReadMarker();if(marker&&marker.owner===state.me?.id)await api('/push/withdraw','POST',{id:marker.id})}catch{}
  await pushClearLocal();pushResetUI();
+}
+// Distinguish provider acceptance, service worker receipt and actual visible OS presentation.
+let pushTestCurrent=null;
+function pushTestPaint(ctx,message){
+ if(pushTestCurrent!==ctx||state.me?.id!==ctx.owner||!pushActive()||!ctx.result?.isConnected)return;
+ ctx.result.textContent=message;
+}
+function pushTestWorkerResult(displayed){
+ const ctx=pushTestCurrent;if(!ctx||ctx.mode!=='remote'||ctx.owner!==state.me?.id||!ctx.result?.isConnected)return;
+ ctx.displayed=displayed;
+ clearTimeout(ctx.timer);pushTestDescribe(ctx);
+}
+function pushTestDescribe(ctx){
+ if(ctx.displayed===true)pushTestPaint(ctx,'Test reached this browser and the browser accepted the notification for display. If no popup appeared, check Windows notification permissions for Chrome and Do Not Disturb, then check Notification Center (Win + N). A browser acceptance does not prove a banner or sound was shown.');
+ else if(ctx.displayed===false)pushTestPaint(ctx,'Test reached this browser, but its notification display was rejected. Check browser site permissions and system notification settings.');
+ else if(ctx.accepted)pushTestPaint(ctx,'Your push provider accepted the test. Waiting for this browser to receive it…');
+}
+async function pushTestDevice(b,local=false){
+ const result=document.querySelector('#push-test-result'),owner=state.me?.id;if(!result||!owner||!pushActive())return;
+ if(pushTestCurrent?.pending)return;
+ if(pushTestCurrent?.timer)clearTimeout(pushTestCurrent.timer);
+ const ctx={result,owner,pending:true,mode:local?'local':'remote',displayed:null,accepted:false,timer:null};pushTestCurrent=ctx;
+ pushTestPaint(ctx,local?'Checking local notification display…':'Sending a test through your push provider…');
+ try{
+  if(!pushSupported()||Notification.permission!=='granted')throw Error('Allow notifications for this site in your browser first.');
+  if(local){
+   const reg=await pushExistingReg();if(!reg?.active)throw Error('This browser notification worker is not active. Reopen Device notifications.');
+   if(pushTestCurrent!==ctx||state.me?.id!==owner||!pushActive())return;
+   await reg.showNotification('JourStory',{body:'Local display test. This does not use a push provider.',icon:'/app-icon-192.png',badge:'/app-icon-192.png',tag:'jourstory-local-test',renotify:true,data:{route:'activity'}});
+   pushTestPaint(ctx,'Browser accepted the local display test. If you did not see it, check Windows notification permissions for Chrome and Do Not Disturb, and check Notification Center (Win + N). This test does not measure internet push delivery.');
+  }else{
+   const d=await api('/push/test','POST',{id:b.dataset.id});
+   if(!d.providerAccepted){pushTestPaint(ctx,'Test requested, but the provider did not confirm delivery. Try again after a minute.');return}
+   ctx.accepted=true;pushTestDescribe(ctx);
+   if(ctx.displayed===null)ctx.timer=setTimeout(()=>{if(ctx.displayed===null)pushTestPaint(ctx,'Push provider accepted the test, but this tab has not received confirmation from the notification worker yet. Delivery may be delayed. Try the local display test below and check Notification Center.');},12000);
+  }
+ }catch(error){pushTestPaint(ctx,error.message||'Notification test failed.');}
+ finally{ctx.pending=false}
 }
 async function pushDialog(){
  const owner=state.me?.id,d=await api('/push/status');const current=()=>state.me?.id===owner&&pushActive();if(!current())return;
@@ -174,7 +213,7 @@ async function pushDialog(){
  (why?'<p class="notice-box">'+e(why)+'</p>':'')+
  (sub&&!local?'<p class="notice-box">This browser has an old or unregistered subscription. Reset it before enabling.</p><button class="secondary" data-push-action="reset" type="button">Reset this browser’s notification registration</button>':'')+
  (!blocked&&(!sub||local)?'<form id="push-consent"><fieldset><legend>What should this device tell you about?</legend>'+choices+'</fieldset><div class="notice-box"><strong>Lock-screen message previews</strong><p>When message contents are shown, anyone who can see this device may read the sender’s username and a short message preview. New messages only; photos, links and attachments are not included. Other alerts never expose private content.</p><label class="legal-check"><input type="checkbox" name="hideMessageContents" '+(local&&!local.message_previews?'checked':'')+'> Hide message contents (keep private message text and sender off the lock screen)</label></div><label class="legal-check"><input type="checkbox" name="showTypes" '+(local?.show_types?'checked':'')+'> Show event types on other notifications and hidden-message alerts (e.g. New message, New post or New story).</label><label class="legal-check"><input type="checkbox" name="consent" required> I choose to keep these notifications enabled on this device, including my message preview choice above, until I turn them off or the registration is removed. I understand lock-screen previews can be seen by others and allow delivery through its push provider.</label><p class="error-text" role="alert"></p><button type="submit" class="primary">'+(local?(local.expires===null?'Save preferences':'Keep enabled until disabled'):'Enable until disabled')+'</button></form>':'')+
- (local&&d.available?'<button class="secondary" type="button" data-push-action="test" data-id="'+e(local.id)+'">Send a test notification to this device</button>':'')+'<h3>Enabled devices</h3>'+(rows||'<p class="fineprint">No devices enabled.</p>')+(rows?'<button type="button" class="danger-button" data-push-action="all">Disable notifications on all devices</button>':''));
+ (local&&d.available?'<button class="secondary" type="button" data-push-action="test" data-id="'+e(local.id)+'">Send a test notification to this device</button><button class="secondary" type="button" data-push-action="local-test">Test local notification display</button><p class="notice-box" id="push-test-result" role="status" aria-live="polite">Use the first test to check internet push delivery; use the local test to check whether the browser can display notifications on this device.</p>':'')+'<h3>Enabled devices</h3>'+(rows||'<p class="fineprint">No devices enabled.</p>')+(rows?'<button type="button" class="danger-button" data-push-action="all">Disable notifications on all devices</button>':''));
  const form=document.querySelector('#push-consent');
  if(form)form.addEventListener('submit',async ev=>{
   ev.preventDefault();if(!form.reportValidity())return;
@@ -202,7 +241,8 @@ document.addEventListener('click',async ev=>{
   else if(b.dataset.pushAction==='popup-open')await pushPopupOpen();
   else if(b.dataset.pushAction==='popup-preference'){const owner=state.me?.id;await api('/notification-preferences','POST',{popups:b.dataset.enabled==='true'});if(owner===state.me?.id){pushResetPopups();await pushInAppDialog();await pushRefresh(true)}}
   else if(b.dataset.pushAction==='bell-off'){const owner=state.me?.id;await api('/profile-bell/'+b.dataset.id,'POST',{enabled:false});if(owner===state.me?.id){pushHidePopup();await pushInAppDialog();await pushRefresh(true)}}
-  else if(b.dataset.pushAction==='test'){await api('/push/test','POST',{id:b.dataset.id});toast('Test queued. Check your device notifications.');}
+  else if(b.dataset.pushAction==='test'){await pushTestDevice(b)}
+  else if(b.dataset.pushAction==='local-test'){await pushTestDevice(b,true)}
   else if(b.dataset.pushAction==='remove'){await api('/push/withdraw','POST',{id:b.dataset.id});if(b.dataset.local==='true')await pushClearLocal();pushHidePreviewOffer();await pushDialog();toast('Device notifications disabled.')}
   else if(b.dataset.pushAction==='all'){await api('/push/withdraw','POST',{all:true});await pushClearLocal();await pushDialog();toast('All device notifications disabled.')}
   else if(b.dataset.pushAction==='reset'){await pushClearLocal();await pushDialog()}

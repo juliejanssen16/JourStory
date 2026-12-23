@@ -1,0 +1,22 @@
+import vm from 'node:vm';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const opts=[],messages=[],handlers={};let fail=false;
+const worker={addEventListener:(k,fn)=>handlers[k]=fn,registration:{showNotification:async(title,options)=>{opts.push(options);if(fail)throw Error('private OS details')}},navigator:{},clients:{matchAll:async()=>[{postMessage:m=>messages.push(m)}]}};
+vm.runInNewContext(fs.readFileSync('web/push-worker.js','utf8'),{self:worker,URL});
+async function fire(data){let promise;handlers.push({data:{json:()=>data},waitUntil:p=>{promise=p}});await promise}
+await fire({route:'messages',badge:1});await fire({route:'messages',badge:2});assert.equal(opts[0].tag,opts[1].tag);assert.equal(opts[0].renotify,true);assert.equal(opts[1].renotify,true);
+await fire({route:'activity',badge:3});assert.equal(opts.at(-1).renotify,false);
+await fire({route:'activity',test:true});assert.equal(opts.at(-1).tag,'jourstory-device-test');assert.equal(opts.at(-1).renotify,true);assert.equal(messages.at(-1).type,'jourstory-push-test-result');assert.equal(messages.at(-1).displayed,true);
+fail=true;await fire({test:true});assert.equal(messages.at(-1).displayed,false);assert.doesNotMatch(JSON.stringify(messages),/private OS details/);
+const result={isConnected:true,textContent:''},timers=[],notifications=[];
+let response={providerAccepted:true};
+const ctx={document:{querySelector:s=>s==='#push-test-result'?result:null,addEventListener(){}},state:{me:{id:'a'}},window:{PushManager:{},Notification:{}},navigator:{serviceWorker:{getRegistration:async()=>({active:true,showNotification:async(...a)=>notifications.push(a)})}},Notification:{permission:'granted'},isSecureContext:true,api:async()=>response,e:String,setTimeout:fn=>{timers.push(fn);return timers.length},clearTimeout(){}};
+vm.createContext(ctx);vm.runInContext(fs.readFileSync('web/push-ui.js','utf8'),ctx);
+await ctx.pushTestDevice({dataset:{id:'device'}});assert.match(result.textContent,/provider accepted.*Waiting/);timers.at(-1)();assert.match(result.textContent,/has not received confirmation/);
+ctx.pushTestWorkerResult(true);assert.match(result.textContent,/reached this browser.*accepted/);assert.match(result.textContent,/does not prove a banner/);
+await ctx.pushTestDevice({dataset:{id:'device'}});ctx.pushTestWorkerResult(false);assert.match(result.textContent,/display was rejected/);
+response={providerAccepted:false};await ctx.pushTestDevice({dataset:{id:'device'}});assert.match(result.textContent,/did not confirm/);
+await ctx.pushTestDevice({dataset:{}},true);assert.equal(notifications.length,1);assert.equal(notifications[0][1].tag,'jourstory-local-test');assert.match(result.textContent,/local display test.*does not measure internet/);
+ctx.Notification.permission='denied';await ctx.pushTestDevice({dataset:{}},true);assert.equal(notifications.length,1);assert.match(result.textContent,/Allow notifications/);
+console.log('Verified desktop/mobile-compatible repeated message notification renotify, separate test tags, worker confirmation or rejection, provider accepted/delayed feedback, local diagnostic and permission gate.');
