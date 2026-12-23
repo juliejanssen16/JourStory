@@ -216,3 +216,10 @@ label.sharing-check>input[type=checkbox] {inline-size:20px;block-size:20px;min-i
   input[type=checkbox],input[type=radio],input[type=range] {accent-color:var(--rose)}
   :focus-visible {outline-color:var(--rose)}
 }
+
+/* iOS Safari can restore focus to the programmatically focusable main landmark
+   when a sign-in dialog closes. Its native blue outline then wraps the entire
+   feed (two long blue vertical lines). Keep the skip-to-content landmark and
+   keyboard focus, but use an unobtrusive heading indicator instead. */
+#main[tabindex="-1"]:focus {outline:none;box-shadow:none}
+#main[tabindex="-1"]:focus-visible .page-head h1 {text-decoration:underline solid var(--rose);text-underline-offset:5px;text-decoration-thickness:2px}
