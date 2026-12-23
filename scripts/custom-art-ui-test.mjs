@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
+const out={};const ctx={document:{body:{},addEventListener(){},querySelectorAll:()=>[]},MutationObserver:class{observe(){}},e:s=>String(s??'').replace(/[<>"&]/g,c=>({'<':'&lt;','>':'&gt;','"':'&quot;','&':'&amp;'}[c])),state:{me:{id:'a'},admin:true},dialog:(title,html)=>{out.title=title;out.html=html},privacySharingCheck:()=>'<input name="privacyReviewed">',api:async()=>({available:true,enabled:true,assets:[]})};
+vm.createContext(ctx);for(const f of ['gif-catalog.js','custom-art-ui.js','gif-ui.js'])vm.runInContext(fs.readFileSync('web/'+f,'utf8'),ctx);
+const id='11111111-2222-4333-8444-555555555555',emoji='art:e:p:'+id,sticker='art:s:g:'+id;
+assert.match(ctx.gifMarkup(emoji),/custom-art-emoji/);assert.match(ctx.gifMarkup(emoji),/data-art-static/);assert.match(ctx.gifMarkup(sticker),/custom-art-sticker/);assert.match(ctx.gifMarkup(sticker),/Play/);assert.doesNotMatch(ctx.gifMarkup(sticker),/data-art-static|<img|\bsrc=/);
+assert.equal(ctx.gifMarkup(sticker,true),'');assert.equal(ctx.gifMarkup('https://outside.test/file.gif'),'');assert.match(ctx.gifMarkup('heart'),/data-gif-card/);
+assert.match(ctx.gifControl('post',emoji),/Stickers & custom emoji/);assert.doesNotMatch(ctx.gifControl('banner'),/custom emoji/);
+assert.match(ctx.artMarkup(sticker,'/media/art-report/'+id,'<script>'),/&lt;script&gt;/);
+await ctx.artLibrary();assert.match(out.html,/name="artReviewed"/);assert.match(out.html,/name="privacyReviewed"/);assert.match(out.html,/My artwork/);
+ctx.artOwner();assert.match(out.html,/name="monitor"/);assert.match(out.html,/Daily safety check/);
+const source=fs.readFileSync('web/custom-art-ui.js','utf8');assert.match(source,/IntersectionObserver/);assert.match(source,/URL\.revokeObjectURL/);assert.match(source,/12000/);
+console.log('Verified small custom emoji and large sticker markup, no animated auto-load, built-in GIF and banner compatibility, private report route, explicit upload and owner review.');

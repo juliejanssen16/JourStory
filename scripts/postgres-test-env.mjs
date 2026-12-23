@@ -43,6 +43,7 @@ export async function makeEnv(){
  await pg.exec(readFileSync(new URL("../supabase/migrations/20261223134000_reel_reposts.sql",import.meta.url),"utf8"));
  await pg.exec(readFileSync(new URL("../supabase/migrations/20261223134100_profile_pins.sql",import.meta.url),"utf8"));
  await pg.exec(readFileSync(new URL("../supabase/migrations/20261223134200_reel_collections.sql",import.meta.url),"utf8"));
+ await pg.exec(readFileSync(new URL("../supabase/migrations/20261223143000_custom_art.sql",import.meta.url),"utf8"));
  await pg.exec(readFileSync(new URL("../supabase/migrations/20261223143100_global_hype.sql",import.meta.url),"utf8"));
  await pg.exec("SET search_path TO jourstory,public");
  const tx={async unsafe(sql,args){const r=await pg.query(sql,args);const rows=r.rows.map(row=>Object.fromEntries(Object.entries(row).map(([k,v])=>[k,typeof v==='bigint'?Number(v):v])));rows.count=r.affectedRows||0;return rows}};

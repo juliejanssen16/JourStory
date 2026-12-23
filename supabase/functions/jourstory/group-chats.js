@@ -130,7 +130,7 @@ export async function groupChatRoute(request,env,me,terms,helpers){
  }
  if(action==='send'){
   const message=gcText(d.text??'',1000);
-  if(message===null||!helpers.validGif(d.gifId)||(!message&&!d.gifId)||d.privacyReviewed!==true||gcLinks.test(message))return gcError('Write up to 1,000 characters or choose a library GIF; external links are not allowed. Check the privacy reminder.');
+  if(message===null||!await helpers.validGif(d.gifId)||(!message&&!d.gifId)||d.privacyReviewed!==true||gcLinks.test(message))return gcError('Write up to 1,000 characters or choose a library GIF; external links are not allowed. Check the privacy reminder.');
   if(await gcLimit(db,id,'dm-send',40)||await gcLimit(db,id,'dm-minute',8,60000))return gcError('Please slow down and try again later.',429);
   const when=Date.now(),mid=crypto.randomUUID();
   await gcRun(db,'INSERT INTO chat_group_messages(id,group_id,author,body,gif_id,created,expires) VALUES(?,?,?,?,?,?,?)',mid,gid,id,message,d.gifId||null,when,when+30*gcDay);

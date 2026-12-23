@@ -1,3 +1,4 @@
+import {artBytes,artLimits,artMarker,artToken,artReady,artShareable,artVisible,artCaptureReport,artOwnExport} from './custom-art.js';
 import {reelBytes,reelLimits} from './reels.js';
 import {groupChatRoute,groupCleanup,groupExport,groupEraseAll,groupReportTarget,groupInbox} from './group-chats.js';
 import {postRevisionMatches,lockPostEdit,pendingPostReview,postEditsCleanup,postEditExport,updatePostText,postEditReviewsRoute} from './post-edits.js';
@@ -11,6 +12,7 @@ const colors=['rose','lavender','peach','sage','blue','plum'];
 const commentEmojis=['❤️','👍','🥰','😊','😂','😮','😢'];
 const gifIds=new Set(['heart','hug','hello','good-morning','good-night','thank-you','proud','you-got-this','yay','laugh','wow','sad','thinking','sleepy','coffee','flowers','rainbow','sparkle','okay','celebrate']);
 const validGif=id=>id===undefined||id===null||(typeof id==='string'&&gifIds.has(id));
+const validSharedGif=async(db,env,id,value)=>validGif(value)||await artShareable(db,env,id,value);
 const TERMS_VERSION='2026-12-22-safety-5';
 const DAY=86400000;
 const RECEIPT_VERSION='2026-12-23-views-1';
@@ -353,7 +355,7 @@ async function visibleStory(db,actor,storyId){
  return first(db,`SELECT s.* FROM stories s WHERE s.id=? AND s.hidden=0 AND s.expires>? AND story_visible(?,s.id)`,storyId,now(),actor);
 }
 async function isReferenced(db,key){
- return !!await first(db,'SELECT 1 AS yes FROM profiles WHERE avatar_key=? OR banner_key=? UNION ALL SELECT 1 FROM posts WHERE image_key=? UNION ALL SELECT 1 FROM stories WHERE image_key=? UNION ALL SELECT 1 FROM reels WHERE object_key=? LIMIT 1',key,key,key,key,key);
+ return !!await first(db,'SELECT 1 AS yes FROM profiles WHERE avatar_key=? OR banner_key=? UNION ALL SELECT 1 FROM posts WHERE image_key=? UNION ALL SELECT 1 FROM stories WHERE image_key=? UNION ALL SELECT 1 FROM reels WHERE object_key=? UNION ALL SELECT 1 FROM custom_art WHERE object_key=? UNION ALL SELECT 1 FROM custom_art_reports WHERE object_key=? LIMIT 1',key,key,key,key,key,key,key);
 }
 async function drainMediaQueue(env){
  const db=env.DB,queue=await rows(db,'SELECT object_key FROM media_cleanup_queue ORDER BY queued,object_key LIMIT 25');
@@ -376,7 +378,7 @@ async function scanOrphanMedia(env){
   let queued=0;
   for(const obj of result.objects){
    // Only application-created unique image keys, and never an in-flight upload.
-   if(!/^(avatars|banners|posts|stories|reels)\/[a-f0-9-]{36}$/.test(obj.key)||!(new Date(obj.uploaded).getTime()<=now()-DAY))continue;
+   if(!/^(avatars|banners|posts|stories|reels|art)\/[a-f0-9-]{36}$/.test(obj.key)||!(new Date(obj.uploaded).getTime()<=now()-DAY))continue;
    if(!await isReferenced(db,obj.key)){await run(db,'INSERT OR IGNORE INTO media_cleanup_queue(object_key,queued) VALUES(?,?)',obj.key,now());queued++}
   }
   await run(db,'UPDATE retention_state SET orphan_cursor=? WHERE slot=1',result.truncated&&result.cursor?result.cursor:null);
@@ -396,6 +398,8 @@ async function pruneExpired(env,full=false){
  await run(db,'DELETE FROM poll_report_evidence WHERE expires<=?',now());
  await groupCleanup(env);
  await run(db,'DELETE FROM reel_egress WHERE month_utc<?',new Date(now()).toISOString().slice(0,7));
+ await run(db,'DELETE FROM custom_art_egress WHERE month_utc<?',new Date(now()).toISOString().slice(0,7));
+ await run(db,'DELETE FROM custom_art_reports WHERE expires<=?',now());
  await run(db,'DELETE FROM dm_typing WHERE expires<=?',now());
  await run(db,'DELETE FROM post_view_receipts WHERE viewed_at<=?',now()-30*DAY);
  await run(db,'DELETE FROM relationship_links WHERE accepted_at IS NULL AND expires<=?',now());
@@ -506,6 +510,7 @@ export async function handler(request,env,identity=null){
   if(!me)return err('No profile available.',404);
   await relationLock(db);await run(db,'DELETE FROM relationship_preferences WHERE profile_id=?',me.id);return json({ok:true});
  }
+ if(path.startsWith('/api/art/')&&method==='DELETE'){if(!me)return err('No profile available.',404);const asset=path.split('/').pop();if(!validId(asset))return err('Not found.',404);const removed=await run(db,'DELETE FROM custom_art WHERE id=? AND owner=?',asset,me.id);if(!removed.meta?.changes)return err('Artwork unavailable.',404);return json({ok:true});}
  if(env.JOURSTORY_COMMUNITY_PAUSED&&!admin&&!['/api/export','/api/account','/api/safety','/api/privacy-pause','/api/accept'].includes(path)&&!path.startsWith('/api/appeal/')&&!path.startsWith('/media/export/'))return err('The community is temporarily paused. Your privacy rights remain available.',503);
  if(!me&&path==='/api/account'&&method==='DELETE'){const d=await body(request);if(d.confirm!=='DELETE')return err('Type DELETE to confirm.');await run(db,'DELETE FROM site_admin WHERE auth_id=?',auth);return json({ok:true,authDeletionRequired:true});}
  if(!me&&path==='/api/export'&&method==='GET')return json({exported:new Date().toISOString(),accountConfirmed:true,account:{email:identity.email,auth_id:identity.id,emailVerified:identity.emailConfirmed},profile:null,note:'No JourStory profile has been created. Contact jourhelp@icloud.com for other account data.'});
@@ -539,7 +544,14 @@ export async function handler(request,env,identity=null){
   const profile={...publicProfile(me),accepted_version:me.accepted_version,accepted_at:me.accepted_at,age_confirmed:!!me.age_confirmed,privacy_paused_at:me.privacy_paused_at||null,avatar:me.avatar_key?'/media/export/avatar/'+id:null,banner:me.banner_key?'/media/export/banner/'+id:null,dm_enabled:!!me.dm_enabled};
   const posts=await rows(db,'SELECT p.id,p.body,p.alt,p.created,p.hidden,p.audience,p.gif_id,p.revision,p.edited_at,(p.image_key IS NOT NULL) AS has_image,(SELECT seconds FROM reels WHERE post=p.id) AS reel_seconds, (SELECT repost_allowed FROM reels WHERE post=p.id) AS reel_repost_allowed,ARRAY(SELECT m.recipient FROM post_audience_members m WHERE m.post=p.id ORDER BY m.recipient) AS selected_recipients FROM posts p WHERE p.author=?',id);
   const stories=await rows(db,'SELECT s.id,s.body,s.alt,s.created,s.expires,s.hidden,s.audience,s.highlighted,(s.image_key IS NOT NULL) AS has_image,ARRAY(SELECT m.recipient FROM story_audience_members m WHERE m.story=s.id ORDER BY m.recipient) AS selected_recipients FROM stories s WHERE s.author=? AND s.expires>?',id,now());
-  return json({exported:new Date().toISOString(),account:{email:identity.email,auth_id:identity.id,emailVerified:identity.emailConfirmed},profile,groupChats:await groupExport(env,id),globalHypeVotes:await rows(db,'SELECT post,vote,revision,changed FROM global_hype_votes WHERE actor=?',id),reelCollections:await reelCollectionsExport(db,id),reelReposts:await rows(db,'SELECT post,revision,created FROM reel_reposts WHERE actor=?',id),profilePins:await rows(db,'SELECT post,created FROM profile_pins WHERE owner=? ORDER BY created DESC,slot DESC',id),storyLikes:await rows(db,'SELECT l.story,l.created FROM story_likes l JOIN stories s ON s.id=l.story WHERE l.actor=? AND s.expires>? AND story_visible(?,s.id)',id,now(),id),polls:await pollExport(db,id),statusBubble:await statusOwnExport(db,id),circles:await ownCircles(db,id,{includeUnavailable:true}),postEdits:await postEditExport(env,me),pushDevices:await pushExport(env,me),spotify:await spotifyExport(env,me),relationship:await ownRelationship(db,id),viewReceiptConsent:receiptEnabled(me)?{version:me.receipt_consent_version,at:me.receipt_consent_at}:null,viewedPosts:await rows(db,'SELECT post,viewed_at FROM post_view_receipts WHERE viewer=? AND viewed_at>?',id,now()-30*DAY),viewedStories:await rows(db,'SELECT r.story,r.viewed_at FROM story_view_receipts r JOIN stories s ON s.id=r.story WHERE r.viewer=? AND s.expires>?',id,now()),posts:posts.map(p=>({...p,media:!p.hidden?(p.reel_seconds?'/media/export/reel/'+p.id:p.has_image?'/media/export/post/'+p.id:null):null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,parent_id,reply_depth,body,gif_id,created,hidden,edit_state FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),commentReactions:await rows(db,'SELECT comment,emoji,created FROM comment_reactions WHERE actor=?',id),directMessages:await rows(db,'SELECT id,author,recipient,body,gif_id,created,expires,seen,revision,edited_at,is_reply,is_story_reply,reply_to,reply_revision FROM direct_messages WHERE (author=? OR recipient=?) AND expires>? AND (hidden=0 OR author=?)',id,id,now(),id),directMessagePins:await rows(db,'SELECT p.message,p.created FROM dm_private_pins p JOIN direct_messages m ON m.id=p.message WHERE p.actor=? AND m.expires>? AND m.hidden=0',id,now()),directMessageReactions:await rows(db,'SELECT r.message,r.emoji,r.created FROM dm_reactions r JOIN direct_messages m ON m.id=r.message WHERE r.actor=? AND m.expires>?',id,now()),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),followers:await rows(db,'SELECT actor,created FROM following WHERE target=?',id),followRequests:await rows(db,'SELECT actor,target,created FROM follow_requests WHERE actor=? OR target=?',id,id),connectionCode:await first(db,'SELECT created,expires FROM connection_codes WHERE target=? AND expires>?',id,now()),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,kind,name,email,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account and are restricted to your own media. Expired and hidden media are not available through these links; use the privacy contact if you need other retained information.'});
+  return json({exported:new Date().toISOString(),account:{email:identity.email,auth_id:identity.id,emailVerified:identity.emailConfirmed},profile,customArtwork:await artOwnExport(db,id),groupChats:await groupExport(env,id),globalHypeVotes:await rows(db,'SELECT post,vote,revision,changed FROM global_hype_votes WHERE actor=?',id),reelCollections:await reelCollectionsExport(db,id),reelReposts:await rows(db,'SELECT post,revision,created FROM reel_reposts WHERE actor=?',id),profilePins:await rows(db,'SELECT post,created FROM profile_pins WHERE owner=? ORDER BY created DESC,slot DESC',id),storyLikes:await rows(db,'SELECT l.story,l.created FROM story_likes l JOIN stories s ON s.id=l.story WHERE l.actor=? AND s.expires>? AND story_visible(?,s.id)',id,now(),id),polls:await pollExport(db,id),statusBubble:await statusOwnExport(db,id),circles:await ownCircles(db,id,{includeUnavailable:true}),postEdits:await postEditExport(env,me),pushDevices:await pushExport(env,me),spotify:await spotifyExport(env,me),relationship:await ownRelationship(db,id),viewReceiptConsent:receiptEnabled(me)?{version:me.receipt_consent_version,at:me.receipt_consent_at}:null,viewedPosts:await rows(db,'SELECT post,viewed_at FROM post_view_receipts WHERE viewer=? AND viewed_at>?',id,now()-30*DAY),viewedStories:await rows(db,'SELECT r.story,r.viewed_at FROM story_view_receipts r JOIN stories s ON s.id=r.story WHERE r.viewer=? AND s.expires>?',id,now()),posts:posts.map(p=>({...p,media:!p.hidden?(p.reel_seconds?'/media/export/reel/'+p.id:p.has_image?'/media/export/post/'+p.id:null):null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,parent_id,reply_depth,body,gif_id,created,hidden,edit_state FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),commentReactions:await rows(db,'SELECT comment,emoji,created FROM comment_reactions WHERE actor=?',id),directMessages:await rows(db,'SELECT id,author,recipient,body,gif_id,created,expires,seen,revision,edited_at,is_reply,is_story_reply,reply_to,reply_revision FROM direct_messages WHERE (author=? OR recipient=?) AND expires>? AND (hidden=0 OR author=?)',id,id,now(),id),directMessagePins:await rows(db,'SELECT p.message,p.created FROM dm_private_pins p JOIN direct_messages m ON m.id=p.message WHERE p.actor=? AND m.expires>? AND m.hidden=0',id,now()),directMessageReactions:await rows(db,'SELECT r.message,r.emoji,r.created FROM dm_reactions r JOIN direct_messages m ON m.id=r.message WHERE r.actor=? AND m.expires>?',id,now()),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),followers:await rows(db,'SELECT actor,created FROM following WHERE target=?',id),followRequests:await rows(db,'SELECT actor,target,created FROM follow_requests WHERE actor=? OR target=?',id,id),connectionCode:await first(db,'SELECT created,expires FROM connection_codes WHERE target=? AND expires>?',id,now()),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,kind,name,email,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account and are restricted to your own media. Expired and hidden media are not available through these links; use the privacy contact if you need other retained information.'});
+ }
+ if(path.startsWith('/media/export/art/')&&method==='GET'){
+  const asset=path.split('/').pop(),a=validId(asset)&&await first(db,'SELECT * FROM custom_art WHERE id=? AND owner=?',asset,id);
+  if(!a||!env.BUCKET)return err('Artwork unavailable.',404);
+  if(await limited(db,id,'art-export',60))return err('Please wait before opening more artwork.',429);
+  const object=await env.BUCKET.get(a.object_key);if(!object)return err('Artwork unavailable.',404);
+  return new Response(object.body,{headers:{...headers,'content-type':a.format==='g'?'image/gif':'image/png','content-disposition':'attachment','cache-control':'private, no-store'}});
  }
  if(path.startsWith('/media/export/')&&method==='GET'){const m=path.match(/^\/media\/export\/(avatar|banner|post|story|reel)\/([a-f0-9-]{36})$/);if(!m||!env.BUCKET)return err('Not found.',404);let key;if(m[1]==='avatar'&&m[2]===id)key=me.avatar_key;else if(m[1]==='banner'&&m[2]===id)key=me.banner_key;else if(m[1]==='post')key=(await first(db,'SELECT image_key FROM posts WHERE id=? AND author=? AND hidden=0',m[2],id))?.image_key;else if(m[1]==='story')key=(await first(db,'SELECT image_key FROM stories WHERE id=? AND author=? AND hidden=0 AND expires>?',m[2],id,now()))?.image_key;else if(m[1]==='reel'){key=(await first(db,'SELECT r.object_key FROM reels r JOIN posts p ON p.id=r.post WHERE r.post=? AND p.author=? AND p.hidden=0',m[2],id))?.object_key;if(key&&await limited(db,id,'reel-export',20))return err('Please wait before downloading more clips.',429);}if(!key)return err('Not found.',404);const o=await env.BUCKET.get(key);if(!o)return err('Not found.',404);return new Response(o.body,{headers:{...headers,'content-type':m[1]==='reel'?'video/mp4':o.httpMetadata?.contentType||'image/jpeg','cache-control':'private, no-store','content-disposition':'attachment'}});}
  if(!['/api/account','/api/safety'].includes(path)&&!path.startsWith('/api/appeal/')&&!accepted(me)){
@@ -860,6 +872,52 @@ export async function handler(request,env,identity=null){
   await run(db,'INSERT INTO reel_reposts(post,actor,revision,created) VALUES(?,?,?,?) ON CONFLICT DO NOTHING',pid,id,reel.revision,now());
   return json({reposted:true});
  }
+ if(path==='/api/art'&&method==='GET'){
+  const control=await first(db,'SELECT enabled FROM custom_art_control WHERE slot=1');
+  return json({available:await artReady(db,env),enabled:!!control?.enabled,limits:artLimits,assets:await artOwnExport(db,id)});
+ }
+ if(path==='/api/art/owner'&&method==='POST'&&admin){
+  const d=await body(request);if(typeof d.enabled!=='boolean')return err('Choose whether to enable custom artwork.');
+  if(d.enabled){
+   const g=await first(db,'SELECT mode,instant_operated,community_paused,controller_reviewed_at,controller_review_version,policy_version,safety_checked_at FROM signup_control WHERE slot=1');
+   if(d.reviewed!==true||d.monitor!==true||d.bounds!==true||!g||g.mode!=='invite'||g.instant_operated||g.community_paused||env.JOURSTORY_COMMUNITY_PAUSED||!g.controller_reviewed_at||g.controller_review_version!==g.policy_version||!g.safety_checked_at||g.safety_checked_at<=now()-DAY)return err('Complete the adult invitation-beta review and daily safety check, and confirm the artwork risks and limits.',403);
+  }
+  await run(db,'UPDATE custom_art_control SET enabled=?,reviewed_at=? WHERE slot=1',d.enabled,d.enabled?now():null);return json({ok:true});
+ }
+ if(path==='/api/art'&&method==='POST'){
+  if(!await artReady(db,env))return err('Custom artwork is paused in the private beta.',403);
+  if(!env.BUCKET)return err('Private artwork storage is unavailable.',503);
+  const d=await body(request,710000),label=safeText(d.label,48);
+  if(!label||!['e','s'].includes(d.kind)||d.artReviewed!==true||!sharingReviewed(d))return err('Choose a label, emoji or sticker and confirm rights and privacy.');
+  if(await limited(db,id,'art-upload',10))return err('Please slow down artwork uploads.',429);
+  let img;try{img=await artBytes(d.image)}catch{return err('Choose a valid PNG or GIF (up to 256 × 256, 512 KiB, 40 frames and 12 seconds).')}
+  await first(db,'SELECT pg_advisory_xact_lock(4921290005)');
+  const usage=await first(db,'SELECT count(*) FILTER(WHERE owner=?) AS own,COALESCE(sum(bytes),0) AS bytes FROM custom_art',id);
+  if(Number(usage.own)>=artLimits.perMember||Number(usage.bytes)+img.bytes.length>artLimits.globalBytes)return err('Artwork library limit reached. Delete an unused item first.',429);
+  const aid=uid(),key='art/'+aid,t=now();await env.BUCKET.put(key,img.bytes,{httpMetadata:{contentType:img.format==='g'?'image/gif':'image/png'}});
+  try{await run(db,'INSERT INTO custom_art(id,owner,kind,format,label,object_key,bytes,width,height,frames,created) VALUES(?,?,?,?,?,?,?,?,?,?,?)',aid,id,d.kind,img.format,label,key,img.bytes.length,img.width,img.height,img.frames,t)}catch(error){try{await env.BUCKET.delete(key)}catch{}throw error}
+  return json({id:aid,marker:artMarker({id:aid,kind:d.kind,format:img.format})},201);
+ }
+ if(path.startsWith('/media/art-report/')&&method==='GET'){
+  if(!admin||!env.BUCKET)return err('Artwork unavailable.',404);
+  const rid=path.split('/').pop(),a=validId(rid)&&await first(db,'SELECT object_key,format FROM custom_art_reports WHERE report=? AND expires>?',rid,now());
+  if(!a)return err('Artwork unavailable.',404);
+  if(await limited(db,id,'art-review',60))return err('Please wait before reviewing more artwork.',429);
+  const object=await env.BUCKET.get(a.object_key);if(!object)return err('Artwork unavailable.',404);
+  return new Response(object.body,{headers:{...headers,'content-type':a.format==='g'?'image/gif':'image/png','content-disposition':'inline','cache-control':'private, no-store'}});
+ }
+ if(path.startsWith('/media/art/')&&method==='GET'){
+  if(!env.BUCKET)return err('Artwork unavailable.',404);
+  const asset=path.split('/').pop(),a=validId(asset)&&await artVisible(db,env,id,asset);
+  if(!a)return err('Artwork unavailable.',404);
+  if(await limited(db,id,'art-view',120))return err('Please wait before opening more artwork.',429);
+  const month=new Date(now()).toISOString().slice(0,7);
+  const quota=await first(db,'INSERT INTO custom_art_egress(month_utc,bytes) VALUES(?,?) ON CONFLICT(month_utc) DO UPDATE SET bytes=custom_art_egress.bytes+excluded.bytes WHERE custom_art_egress.bytes+excluded.bytes<=? RETURNING bytes',month,a.bytes,artLimits.monthlyBytes);
+  if(!quota)return err('Monthly private artwork viewing allowance reached.',429);
+  const object=await env.BUCKET.get(a.object_key);if(!object){await run(db,'UPDATE custom_art_egress SET bytes=GREATEST(0,bytes-?) WHERE month_utc=?',a.bytes,month);return err('Artwork unavailable.',404)}
+  if(!await artVisible(db,env,id,asset))return err('Artwork unavailable.',404);
+  return new Response(object.body,{headers:{...headers,'content-type':a.format==='g'?'image/gif':'image/png','content-disposition':'inline','cache-control':'private, no-store'}});
+ }
  if(path.startsWith('/media/reel-report/')&&method==='GET'){
   if(!admin||!env.BUCKET)return err('Not found.',404);
   const reportId=path.split('/').pop();if(!validId(reportId))return err('Not found.',404);
@@ -1027,7 +1085,7 @@ export async function handler(request,env,identity=null){
  }
  if(path==='/api/posts'&&method==='POST'){
   const d=await body(request);if(!sharingReviewed(d))return sharingError();const text=safeText(d.text||'',1800),alt=safeText(d.alt||'',220);
-  if(!validGif(d.gifId))return err('Choose a GIF from the JourStory library.');
+  if(!await validSharedGif(db,env,id,d.gifId))return err('Choose an original sticker or available artwork from your own library.');
   let poll;try{poll=parsePoll(d.poll,'post')}catch(e){return err(e.message)}if(poll&&!await discoveryOpen(db))return err('Polls are only available in the private beta.',403);
   if(text===null||alt===null||(!text&&!d.photo&&!d.gifId&&!poll))return err('Write a post or add a photo or GIF. Text is limited to 1,800 characters.');
   if(d.photo&&!alt)return err('Please describe your photo for people who use screen readers.');
@@ -1080,7 +1138,7 @@ export async function handler(request,env,identity=null){
   }
   if(act==='comments'&&method==='GET'){const comments=await rows(db,`SELECT c.id,c.parent_id,c.reply_depth,c.body,c.gif_id,c.author,c.created,u.handle,CASE WHEN approved_viewer(?,u.id) THEN u.display_name ELSE u.handle END AS display_name,CASE WHEN approved_viewer(?,u.id) THEN u.color ELSE 'rose' END AS color,(approved_viewer(?,u.id) AND u.avatar_key IS NOT NULL) AS has_avatar FROM comments c JOIN profiles u ON c.author=u.id WHERE c.post=? AND c.hidden=0 AND comment_thread_visible(?,c.id,?) ORDER BY c.created,c.reply_depth,c.id LIMIT 100`,id,id,id,postId,id,post.author);const reactions=await commentReactionRows(db,id,postId,post.author);const total=await first(db,'SELECT count(*) AS n FROM comments WHERE post=? AND hidden=0 AND comment_thread_visible(?,id,?)',postId,id,post.author);return json({revision:Number(post.revision||1),total:Number(total.n),comments:comments.map(c=>({...c,reactions:reactionList(reactions.filter(r=>r.comment===c.id))}))});}
   if(act==='comments'&&method==='POST'){
-   const d=await body(request);if(!postRevisionMatches(post,d.revision))return err('This post was edited. Refresh and review it first.',409);if(!sharingReviewed(d))return sharingError();const text=safeText(d.text??'',550);if(!validGif(d.gifId)||text===null||(!text&&!d.gifId))return err('Write a comment of up to 550 characters or choose a library GIF.');
+   const d=await body(request);if(!postRevisionMatches(post,d.revision))return err('This post was edited. Refresh and review it first.',409);if(!sharingReviewed(d))return sharingError();const text=safeText(d.text??'',550);if(!await validSharedGif(db,env,id,d.gifId)||text===null||(!text&&!d.gifId))return err('Write a comment of up to 550 characters or choose a library GIF.');
    if(await limited(db,id,'comment',15))return err('Too many comments this hour.',429);
    const parentId=d.parentId??null;let parent=null;
    if(parentId!==null){if(!validId(parentId))return err('Choose a valid comment to reply to.');
@@ -1177,7 +1235,7 @@ export async function handler(request,env,identity=null){
   if(ids.length)await run(db,'UPDATE notices SET seen=1 WHERE target=? AND id IN ('+ids.map(()=>'?').join(',')+')',id,...ids);
   return json({ok:true,notices:await activityNotices()});
  }
- if(path==='/api/groups'||path.startsWith('/api/groups/'))return groupChatRoute(request,env,me,TERMS_VERSION,{body,validGif});
+ if(path==='/api/groups'||path.startsWith('/api/groups/'))return groupChatRoute(request,env,me,TERMS_VERSION,{body,validGif:value=>validSharedGif(db,env,id,value)});
  if(path==='/api/dm'&&method==='GET'){
   const available=await dmGate(db,env);
   const control=admin?await first(db,'SELECT enabled,reviewed_at FROM dm_control WHERE slot=1'):null;
@@ -1238,7 +1296,7 @@ export async function handler(request,env,identity=null){
    return json({ok:true});
   }
   if(!action&&method==='POST'){
-   const d=await body(request),text=safeText(d.text??'',1000);if(!validGif(d.gifId)||text===null||(!text&&!d.gifId)||!sharingReviewed(d))return err('Write up to 1,000 characters or choose a library GIF and check the privacy reminder.');
+   const d=await body(request),text=safeText(d.text??'',1000);if(!await validSharedGif(db,env,id,d.gifId)||text===null||(!text&&!d.gifId)||!sharingReviewed(d))return err('Write up to 1,000 characters or choose a library GIF and check the privacy reminder.');
    if(/https?:\/\/|www\.|(?:[a-z0-9-]+\.)+(?:com|net|org|nl|io|gg)\b/i.test(text))return err('Links are not supported in private beta messages.');
    await lockPair(db,id,peer);
    if(!await dmGate(db,env)||!await dmPeer(db,id,peer))return err('This conversation is no longer available.',404);
@@ -1302,12 +1360,13 @@ export async function handler(request,env,identity=null){
  if(path==='/api/report'&&method==='POST'){
   const d=await body(request),reason=safeText(d.reason,300);
   if(!reason||!['post','profile','comment','story','message','status','group-message'].includes(d.type)||!validId(d.target))return err('Choose a reason for your report.');
-  let target;if(d.type==='status'){target=await statusFor(db,env,id,d.target,true);if(target?.profile_id===id)target=null;}else if(d.type==='post')target=await canSee(db,id,d.target);else if(d.type==='story')target=await visibleStory(db,id,d.target);else if(d.type==='message')target=await first(db,'SELECT * FROM direct_messages WHERE id=? AND recipient=? AND expires>? AND hidden=0 FOR UPDATE',d.target,id,now());else if(d.type==='group-message')target=await groupReportTarget(env,me,d.target);else if(d.type==='profile')target=!await unavailable(db,id,d.target)&&await first(db,'SELECT id FROM profiles WHERE id=?',d.target);else {const c=await first(db,'SELECT * FROM comments WHERE id=? AND hidden=0',d.target);target=c&&await canSee(db,id,c.post)&&await first(db,'SELECT 1 AS yes FROM posts WHERE id=? AND comment_thread_visible(?,?,author)',c.post,id,c.id)}
+  let target;if(d.type==='status'){target=await statusFor(db,env,id,d.target,true);if(target?.profile_id===id)target=null;}else if(d.type==='post')target=await canSee(db,id,d.target);else if(d.type==='story')target=await visibleStory(db,id,d.target);else if(d.type==='message')target=await first(db,'SELECT * FROM direct_messages WHERE id=? AND recipient=? AND expires>? AND hidden=0 FOR UPDATE',d.target,id,now());else if(d.type==='group-message')target=await groupReportTarget(env,me,d.target);else if(d.type==='profile')target=!await unavailable(db,id,d.target)&&await first(db,'SELECT id FROM profiles WHERE id=?',d.target);else {const c=await first(db,'SELECT * FROM comments WHERE id=? AND hidden=0',d.target);target=c&&await canSee(db,id,c.post)&&await first(db,'SELECT 1 AS yes FROM posts WHERE id=? AND comment_thread_visible(?,?,author)',c.post,id,c.id)?c:null}
   if(!target)return err('Item not found.',404);
   const recentReports=await first(db,'SELECT count(*) AS n FROM reports WHERE reporter=? AND created>?',id,now()-3600000);if(recentReports.n>=12)return err('Too many reports this hour. Contact jourhelp@icloud.com for urgent safety issues.',429);
   const prior=await first(db,'SELECT id FROM reports WHERE reporter=? AND target_type=? AND target_id=? AND status=\'open\'',id,d.type,d.target);
   if(!prior){const reportId=uid();await run(db,'INSERT INTO reports(id,reporter,target_type,target_id,reason,created) VALUES(?,?,?,?,?,?)',reportId,id,d.type,d.target,reason,now());
    if(d.type==='post'||d.type==='story')await pollReportEvidence(db,reportId,d.target);
+   if(target.gif_id)await artCaptureReport(db,env,reportId,id,target.gif_id);
    if(['message','group-message'].includes(d.type))await run(db,'INSERT INTO dm_report_evidence(report,author,recipient,body,expires,gif_id) VALUES(?,?,?,?,?,?)',reportId,target.author,id,target.body,now()+30*DAY,target.gif_id||null);
    if(d.type==='status')await run(db,'INSERT INTO status_report_evidence(report,author,reporter,body,emoji,expires) VALUES(?,?,?,?,?,?)',reportId,target.profile_id,id,target.body,target.emoji,now()+30*DAY);
   }
@@ -1362,7 +1421,7 @@ export async function handler(request,env,identity=null){
   else await run(db,"UPDATE signup_control SET community_paused=false,mode='closed' WHERE slot=1");
   return json({ok:true,communityPaused:d.active});
  }
- if(path==='/api/moderation'&&method==='GET'&&admin)return json({reports:await pollModerationRows(db,await rows(db,`SELECT r.id,r.target_type,r.target_id,r.reason,r.status,r.created,CASE r.target_type WHEN 'post' THEN (SELECT body FROM posts WHERE id=r.target_id) WHEN 'comment' THEN (SELECT body FROM comments WHERE id=r.target_id) WHEN 'story' THEN (SELECT body FROM stories WHERE id=r.target_id) WHEN 'status' THEN (SELECT concat_ws(' ',NULLIF(emoji,''),NULLIF(body,'')) FROM status_report_evidence WHERE report=r.id AND expires>(extract(epoch from clock_timestamp())*1000)::bigint) WHEN 'group-message' THEN (SELECT body FROM dm_report_evidence WHERE report=r.id AND expires>(extract(epoch from clock_timestamp())*1000)::bigint) WHEN 'message' THEN (SELECT body FROM dm_report_evidence WHERE report=r.id AND expires>(extract(epoch from clock_timestamp())*1000)::bigint) ELSE (SELECT display_name||' @'||handle||' '||bio FROM profiles WHERE id=r.target_id) END AS content,CASE r.target_type WHEN 'post' THEN (SELECT gif_id FROM posts WHERE id=r.target_id) WHEN 'comment' THEN (SELECT gif_id FROM comments WHERE id=r.target_id) WHEN 'profile' THEN (SELECT banner_gif FROM profiles WHERE id=r.target_id AND approved_viewer(r.reporter,id)) WHEN 'group-message' THEN (SELECT gif_id FROM dm_report_evidence WHERE report=r.id AND expires>(extract(epoch from clock_timestamp())*1000)::bigint) WHEN 'message' THEN (SELECT gif_id FROM dm_report_evidence WHERE report=r.id AND expires>(extract(epoch from clock_timestamp())*1000)::bigint) END AS gif_id, EXISTS(SELECT 1 FROM reels v WHERE v.post=r.target_id AND r.target_type='post') AS has_reel FROM reports r ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END,created DESC LIMIT 100`))});
+ if(path==='/api/moderation'&&method==='GET'&&admin)return json({reports:await pollModerationRows(db,await rows(db,`SELECT r.id,r.target_type,r.target_id,r.reason,r.status,r.created,CASE r.target_type WHEN 'post' THEN (SELECT body FROM posts WHERE id=r.target_id) WHEN 'comment' THEN (SELECT body FROM comments WHERE id=r.target_id) WHEN 'story' THEN (SELECT body FROM stories WHERE id=r.target_id) WHEN 'status' THEN (SELECT concat_ws(' ',NULLIF(emoji,''),NULLIF(body,'')) FROM status_report_evidence WHERE report=r.id AND expires>(extract(epoch from clock_timestamp())*1000)::bigint) WHEN 'group-message' THEN (SELECT body FROM dm_report_evidence WHERE report=r.id AND expires>(extract(epoch from clock_timestamp())*1000)::bigint) WHEN 'message' THEN (SELECT body FROM dm_report_evidence WHERE report=r.id AND expires>(extract(epoch from clock_timestamp())*1000)::bigint) ELSE (SELECT display_name||' @'||handle||' '||bio FROM profiles WHERE id=r.target_id) END AS content,CASE r.target_type WHEN 'post' THEN (SELECT gif_id FROM posts WHERE id=r.target_id) WHEN 'comment' THEN (SELECT gif_id FROM comments WHERE id=r.target_id) WHEN 'profile' THEN (SELECT banner_gif FROM profiles WHERE id=r.target_id AND approved_viewer(r.reporter,id)) WHEN 'group-message' THEN (SELECT gif_id FROM dm_report_evidence WHERE report=r.id AND expires>(extract(epoch from clock_timestamp())*1000)::bigint) WHEN 'message' THEN (SELECT gif_id FROM dm_report_evidence WHERE report=r.id AND expires>(extract(epoch from clock_timestamp())*1000)::bigint) END AS gif_id,(SELECT marker FROM custom_art_reports e WHERE e.report=r.id AND e.expires>(extract(epoch from clock_timestamp())*1000)::bigint) AS art_report, EXISTS(SELECT 1 FROM reels v WHERE v.post=r.target_id AND r.target_type='post') AS has_reel FROM reports r ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END,created DESC LIMIT 100`))});
  if(path==='/api/safety'&&method==='GET')return json({actions:await rows(db,'SELECT id,target_type,target_id,reason,basis,action,created,appeal,appeal_status FROM moderation_actions WHERE recipient=? ORDER BY created DESC',id)});
  if(path.startsWith('/api/appeal/')&&method==='POST'){
   const actionId=path.split('/').pop(),d=await body(request),appeal=safeText(d.appeal,1200);if(!appeal)return err('Explain why the action should be reviewed.');
