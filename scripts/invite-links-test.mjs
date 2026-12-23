@@ -20,6 +20,12 @@ assert.match(first.link,/^https:\/\/jourstory\.nl\/#invite=[a-f0-9]{64}$/);asser
 assert.equal((await req(member,'b','POST',create)).status,429);
 const list=await ok(member,'b');assert.equal(list.active,3);assert.ok(!JSON.stringify(list).includes(first.link.split('=')[1]));assert.ok(!JSON.stringify(await ok(owner,'a')).includes('digest'));assert.equal((await ok(member,'a')).links.length,0);
 assert.equal((await req(member,'a','POST',{action:'revoke',id:first.id})).status,404);
+for(let i=0;i<8;i++)await ok(member,'a','POST',create);
+assert.equal((await ok(member,'a')).ownerUnlimited,true);
+assert.equal((await ok(member,'b')).ownerUnlimited,false);
+assert.equal((await ok(member,'a')).active,8);
+assert.equal((await req(member,'a','POST',create,{id:'a',email:'not-owner@example.test',emailConfirmed:true})).status,429);
+
 let proof=await inviteProof(first.link.split('=')[1]);const newId=crypto.randomUUID(),newEmail='new@example.test';
 const event=(id,email,p=proof,provider='email')=>({user:{id,email,app_metadata:{provider},user_metadata:{jourstory_age_confirmed:true,jourstory_terms_accepted:true,jourstory_privacy_acknowledged:true,jourstory_policy_version:policy.version,jourstory_invite_proof:p}}});
 async function hook(e){return (await env.pg.query('SELECT public.jourstory_before_user_created($1::jsonb) AS result',[JSON.stringify(e)])).rows[0].result}
@@ -47,6 +53,7 @@ await ok(owner,'a','POST',{action:'revoke',id:second.id});assert.equal((await ho
 await env.pg.query("UPDATE signup_links SET created_at=now()-interval '8 days',expires_at=now()-interval '1 day' WHERE id=$1",[third.id]);assert.equal((await hook(event(crypto.randomUUID(),'other@example.test',await inviteProof(third.link.split('=')[1])))).error.http_code,403);
 const fourth=await ok(member,'b','POST',create);await env.pg.query("INSERT INTO auth.users SELECT gen_random_uuid() FROM generate_series(1,100)");
 assert.equal((await hook(event(crypto.randomUUID(),'full@example.test',await inviteProof(fourth.link.split('=')[1])))).error.http_code,429);
+assert.equal((await req(member,'a','POST',create)).status,429);
 await env.pg.query('DELETE FROM auth.users');await env.pg.query('UPDATE signup_control SET safety_checked_at=1 WHERE slot=1');assert.equal((await hook(event(crypto.randomUUID(),'stale@example.test',await inviteProof(fourth.link.split('=')[1])))).error.http_code,403);
 assert.equal((await req(member,'b','POST',create)).status,403);
 const priv=(await env.pg.query("SELECT relrowsecurity,has_table_privilege('anon','jourstory.signup_links','SELECT') AS anon_access,has_table_privilege('authenticated','jourstory.signup_links','SELECT') AS auth_access FROM pg_class WHERE oid='jourstory.signup_links'::regclass")).rows[0];assert.deepEqual(priv,{relrowsecurity:true,anon_access:false,auth_access:false});

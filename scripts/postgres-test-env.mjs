@@ -65,6 +65,11 @@ export async function makeEnv(){
  await pg.exec(readFileSync(new URL("../supabase/migrations/20261223200500_protected_enrollment.sql",import.meta.url),"utf8"));
  await pg.exec(readFileSync(new URL("../supabase/migrations/20261223201200_protected_social.sql",import.meta.url),"utf8"));
  await pg.exec(readFileSync(new URL("../supabase/migrations/20261223204700_protected_post_signup_review.sql",import.meta.url),"utf8"));
+ await pg.exec(readFileSync(new URL('../supabase/migrations/20261223182500_guestbook.sql',import.meta.url),'utf8'));
+ await pg.exec(readFileSync(new URL("../supabase/migrations/20261223182600_birthdays.sql",import.meta.url),"utf8"));
+ await pg.exec(readFileSync(new URL("../supabase/migrations/20261223211501_photo_carousels.sql",import.meta.url),"utf8"));
+ await pg.exec(readFileSync(new URL("../supabase/migrations/20261223211503_quote_reposts.sql",import.meta.url),"utf8"));
+ await pg.exec(readFileSync(new URL("../supabase/migrations/20261223211504_profile_shelves.sql",import.meta.url),"utf8"));
  await pg.exec("SET search_path TO jourstory,public");
  const tx={async unsafe(sql,args){const r=await pg.query(sql,args);const rows=r.rows.map(row=>Object.fromEntries(Object.entries(row).map(([k,v])=>[k,typeof v==='bigint'?Number(v):v])));rows.count=r.affectedRows||0;return rows}};
  const objects=new Map(),dmSignals=[];

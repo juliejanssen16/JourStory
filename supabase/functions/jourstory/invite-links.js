@@ -12,12 +12,12 @@ async function ilList(db,id,admin){return ilRows(db,'SELECT l.id,l.creator,p.han
 export async function inviteLinkCleanup(env){await ilRun(env.DB,"DELETE FROM signup_links WHERE expires_at<now()-interval '30 days'");}
 export async function inviteLinkExport(env,id){return ilRows(env.DB,'SELECT id,created_at,expires_at,revoked_at,claimed_at,completed_at FROM signup_links WHERE creator=? ORDER BY created_at',id);}
 export async function inviteLinkRoute(request,env,me,admin,helpers){
- const db=env.DB,id=me.id,path=new URL(request.url).pathname,method=request.method,owner=path==='/api/moderation/invite-links';
+ const db=env.DB,id=me.id,path=new URL(request.url).pathname,method=request.method,owner=path==='/api/moderation/invite-links',ownerUnlimited=helpers.ownerUnlimited===true;
  if(owner&&!admin)return ilError('Owner only.',403);
  if(method==='GET'){
   const s=await ilSettings(db,env),links=await ilList(db,id,owner);
   const stats=await ilFirst(db,'SELECT count(*) FILTER(WHERE claimed_at IS NULL) AS unused,count(*) FILTER(WHERE claimed_at IS NOT NULL AND completed_at IS NULL) AS pending FROM signup_links WHERE revoked_at IS NULL AND expires_at>now()'+(owner?'':' AND creator=?'),...(owner?[]:[id]));const active=Number(stats.unused);
-  return ilResponse({...ilStatus(s),links,active,pending:Number(stats.pending)});
+  const seats=await ilFirst(db,'SELECT count(*) AS n FROM auth.users');const status=ilStatus(s);return ilResponse({...status,available:status.available&&Number(seats.n)<status.cap,ownerUnlimited,links,active,pending:Number(stats.pending)});
  }
  if(method!=='POST')return ilError('Not found.',404);
  const d=await helpers.body(request);await ilLock(db);let s=await ilSettings(db,env);
@@ -44,7 +44,7 @@ export async function inviteLinkRoute(request,env,me,admin,helpers){
   if(!s.ready||!await ilFirst(db,'SELECT 1 WHERE signup_link_creator_eligible(?)',id))return ilError('Member invitations are not currently available.',403);
   const limits=await ilFirst(db,"SELECT count(*) FILTER(WHERE creator=? AND revoked_at IS NULL AND completed_at IS NULL AND expires_at>now()) AS active, count(*) FILTER(WHERE creator=? AND created_at>now()-interval '1 day') AS daily, count(*) FILTER(WHERE revoked_at IS NULL AND claimed_at IS NULL AND expires_at>now()) AS total FROM signup_links",id,id);
   const seats=await ilFirst(db,'SELECT count(*) AS n FROM auth.users');
-  if(Number(limits.active)>=3||Number(limits.daily)>=5||Number(limits.total)>=250||Number(seats.n)>=Math.min(Number(s.max_accounts)||250,250))return ilError('Invitation limit reached. Try later or revoke an unused invitation.',429);
+  if((!ownerUnlimited&&(Number(limits.active)>=3||Number(limits.daily)>=5))||Number(limits.total)>=250||Number(seats.n)>=Math.min(Number(s.max_accounts)||250,250))return ilError('Invitation limit reached. Try later or revoke an unused invitation.',429);
   const raw=[...crypto.getRandomValues(new Uint8Array(32))].map(n=>n.toString(16).padStart(2,'0')).join(''),digest=await ilHash(await ilHash(raw)),lid=crypto.randomUUID();
   await ilRun(db,"INSERT INTO signup_links(id,creator,digest,expires_at) VALUES(?,?,?,now()+interval '7 days')",lid,id,digest);
   return ilResponse({id:lid,link:'https://jourstory.nl/#invite='+raw},201);

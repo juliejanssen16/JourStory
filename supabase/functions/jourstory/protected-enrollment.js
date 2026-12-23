@@ -57,20 +57,25 @@ export async function protectedInviteRoute(request,env,me,owner,{first,rows,run,
  if(!await first(db,'SELECT 1 WHERE signup_link_creator_eligible(?)',me.id))return err('Membership is unavailable.',403);
  if(request.method==='GET'){
   const invites=moderation?await rows(db,'SELECT id,sponsor,status,created_at,expires_at,(unreviewed_digest IS NOT NULL) AS link_open FROM protected_invites ORDER BY created_at DESC LIMIT 100'):await rows(db,'SELECT id,status,created_at,expires_at,(unreviewed_digest IS NOT NULL) AS link_open FROM protected_invites WHERE sponsor=? ORDER BY created_at DESC LIMIT 30',me.id);
-  return json({invites,signupOpen:control.allow_signup});
+  return json({invites,signupOpen:control.allow_signup,ownerUnlimited:owner});
  }
  if(request.method!=='POST')return err('Method not allowed.',405);
  const d=await body(request);
  if(!moderation){
   if(Object.keys(d).length!==1||!['request','create'].includes(d.action))return err('Only a link request without recipient information is accepted.');
+  await first(db,'SELECT pg_advisory_xact_lock(4921290001)');
+  const gate=await first(db,"SELECT max_accounts,registration_paused,community_paused,mode,safety_checked_at FROM signup_control WHERE slot=1");
+  const seats=await first(db,'SELECT count(*) AS n FROM auth.users');
+  if(!gate||gate.mode!=='invite'||gate.registration_paused||gate.community_paused||!gate.safety_checked_at||gate.safety_checked_at<=Date.now()-86400000)return err('Protected registration is not enabled.',403);
+  if(Number(seats.n)>=Math.min(Number(gate.max_accounts)||250,250))return err('Current beta membership limit reached.',429);
   await first(db,"SELECT pg_advisory_xact_lock(hashtextextended('teen-request:'||?,0))",me.id);
   if(d.action==='create'){
    if(!control.allow_signup)return err('Protected registration is not enabled.',403);
    const secret=Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
-   const created=await first(db,"INSERT INTO protected_invites(id,sponsor,status,expires_at,unreviewed_digest) SELECT ?,?,'pending',clock_timestamp()+interval '1 day',? WHERE (SELECT count(*) FROM protected_invites WHERE sponsor=? AND created_at>clock_timestamp()-interval '1 day' AND (status<>'pending' OR unreviewed_digest IS NOT NULL))<3 RETURNING id,expires_at",crypto.randomUUID(),me.id,await protectedHash(secret),me.id);
+   const created=await first(db,"INSERT INTO protected_invites(id,sponsor,status,expires_at,unreviewed_digest) SELECT ?,?,'pending',clock_timestamp()+interval '1 day',? WHERE (?::boolean OR (SELECT count(*) FROM protected_invites WHERE sponsor=? AND created_at>clock_timestamp()-interval '1 day' AND (status<>'pending' OR unreviewed_digest IS NOT NULL))<3) AND (SELECT count(*) FROM protected_invites WHERE status IN ('pending','issued') AND expires_at>clock_timestamp() AND (digest IS NOT NULL OR unreviewed_digest IS NOT NULL))<250 RETURNING id,expires_at",crypto.randomUUID(),me.id,await protectedHash(secret),owner,me.id);
    return created?json({id:created.id,status:'link-ready',secret,expiresAt:created.expires_at},201):err('Daily invitation link limit reached.',429);
   }
-  const added=await first(db,"INSERT INTO protected_invites(id,sponsor,status,expires_at) SELECT ?,?,'pending',clock_timestamp()+interval '7 days' WHERE (SELECT count(*) FROM protected_invites WHERE sponsor=? AND created_at>clock_timestamp()-interval '1 day')<3 RETURNING id",crypto.randomUUID(),me.id,me.id);
+  const added=await first(db,"INSERT INTO protected_invites(id,sponsor,status,expires_at) SELECT ?,?,'pending',clock_timestamp()+interval '7 days' WHERE (?::boolean OR (SELECT count(*) FROM protected_invites WHERE sponsor=? AND created_at>clock_timestamp()-interval '1 day')<3) RETURNING id",crypto.randomUUID(),me.id,owner,me.id);
   return added?json({id:added.id,status:'pending'},201):err('Daily invitation request limit reached.',429);
  }
  if(typeof d.id!=='string'||!['approve','reject','revoke'].includes(d.action)||Object.keys(d).some(k=>!['action','id','email','age','inPersonConfirmed','guardianConfirmed','expiresDate','expiryConfirmed'].includes(k)))return err('Invalid invitation review.');

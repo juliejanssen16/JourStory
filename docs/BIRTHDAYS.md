@@ -1,0 +1,9 @@
+# Optional birthday sharing and congratulations
+
+Settings → Birthday preferences (or Add birthday on your own profile). Default is no row and hidden. Store only month/day with a separate user confirmation; never birth year, age, or inferred date from account data. Only current mutually approved active adult followers can see it, with the invitation beta and daily safety review current. Today uses Europe/Amsterdam; February 29 birthdays celebrate on February 28 in non-leap years. Mutual friends with birthdays today appear on the desktop sidebar and in Settings → Today's birthdays on any screen. No unsolicited push or email.
+
+Guestbook integration: SQL `jourstory.birthday_wish_eligible(viewer,target)` permits writing a birthday congratulations only to an eligible mutual follower on the Netherlands calendar birthday. The guestbook has its own consent, moderation and approval controls. The optional Congratulate button calls `openGuestbookWish(profileId)` only if that feature is installed. Existing approved wishes may follow ordinary guestbook visibility after the day or birthday withdrawal; they do not carry the birthday date itself.
+
+Birthday setting can be changed or removed; the date disappears immediately from subsequent authorized reads after withdrawal, pause, suspension, unfollow or block. Own export includes the setting and consent metadata; account deletion cascades automatically. No public/direct browser DB grants and no new provider. Previously copied dates cannot be recalled.
+
+Tests: node scripts/birthdays-test.mjs, node scripts/birthdays-ui-test.mjs, npm run build, npm run validate with synthetic accounts. Standalone birthday tests do not require the guestbook migration; combined release tests should verify birthday congratulations against guestbook's exact eligibility helper.

@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';import vm from 'node:vm';
+const e=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+let opened=null;const ctx={e,document:{addEventListener(){}},state:{me:{id:'me'}}};vm.createContext(ctx);vm.runInContext(fs.readFileSync('web/birthday-ui.js','utf8'),ctx);
+const b={month:2,day:29,today:true,canWish:true},profile={id:'friend',display_name:'Friend'};
+assert.equal(ctx.birthdayProfileMarkup(null,profile,false),'');
+assert.match(ctx.birthdayProfileMarkup(null,profile,true),/Add birthday/);
+assert.match(ctx.birthdayProfileMarkup(b,profile,false),/Birthday today/);assert.doesNotMatch(ctx.birthdayProfileMarkup(b,profile,false),/Congratulate/);
+ctx.openGuestbookWish=async id=>{opened=id};assert.match(ctx.birthdayProfileMarkup(b,profile,false),/Congratulate/);
+assert.doesNotMatch(ctx.birthdayProfileMarkup({...b,today:false},profile,false),/Congratulate/);
+await ctx.birthdayAction('wish',{dataset:{id:'friend'}});assert.equal(opened,'friend');
+const settings=ctx.birthdaySettingsMarkup({available:true,birthday:b,version:'v'});assert.match(settings,/name="month"/);assert.match(settings,/name="day"/);assert.doesNotMatch(settings,/name="year"|name="age"/);assert.match(settings,/February 29/);assert.match(settings,/Hide and remove my birthday/);
+assert.equal((ctx.birthdayDayOptions(2,29).match(/<option/g)||[]).length,30);
+assert.equal(ctx.birthdaysRightMarkup([]),'');assert.match(ctx.birthdaysRightMarkup([{id:'friend',display_name:'<Friend>',handle:'friend'}]),/&lt;Friend&gt;/);
+console.log('Verified hidden/default states, no year/age input, leap-day choices, escaped sidebar and conditional guestbook congrats hook.');

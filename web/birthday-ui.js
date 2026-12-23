@@ -1,0 +1,35 @@
+const birthdayMonths=['January','February','March','April','May','June','July','August','September','October','November','December'];
+const birthdayDays=[31,29,31,30,31,30,31,31,30,31,30,31];
+function birthdayDateLabel(m,d){return birthdayMonths[Number(m)-1]+' '+Number(d)}
+function birthdayProfileMarkup(data,profile,own){
+ if(!data)return own?'<button type="button" class="text-button birthday-add" data-birthday-action="settings">🎂 Add birthday (optional)</button>':'';
+ const date=birthdayDateLabel(data.month,data.day);
+ const wish=!own&&data.today&&data.canWish&&typeof openGuestbookWish==='function';
+ return '<div class="birthday-badge'+(data.today?' birthday-today':'')+'"><span class="birthday-cake" aria-hidden="true">🎂</span><div><strong>'+e(data.today?(own?'Happy birthday!':'Birthday today!'):'Birthday · '+date)+'</strong><small>'+e(data.today?date+' · Netherlands calendar':own?'Shared with mutual approved followers':'Shared with you')+'</small></div>'+(own?'<button type="button" class="text-button" data-birthday-action="settings">Edit</button>':wish?'<button type="button" class="primary" data-birthday-action="wish" data-id="'+e(profile.id)+'">Congratulate</button>':'')+'</div>';
+}
+function birthdayPeopleMarkup(people=[],sidebar=false){
+ if(!people.length)return sidebar?'':'<p class="fineprint">None of your mutual approved followers share a birthday today.</p>';
+ return '<div class="birthday-people">'+people.map(p=>'<div class="birthday-person"><button type="button" class="text-button" data-person="'+e(p.id)+'">'+(typeof avatar==='function'?avatar(p,false,false):'<span aria-hidden="true">🎂</span>')+'<span><strong>'+e(p.display_name)+'</strong><small>@'+e(p.handle)+'</small></span></button>'+(typeof openGuestbookWish==='function'?'<button type="button" class="secondary" data-birthday-action="wish" data-id="'+e(p.id)+'" aria-label="Congratulate '+e(p.display_name)+'">♡</button>':'')+'</div>').join('')+'</div>';
+}
+function birthdaysRightMarkup(people=[]){return people.length?'<section class="panel birthday-sidebar"><h2 class="side-title">Birthdays today 🎂</h2><p class="tiny">Mutual friends · Netherlands calendar</p>'+birthdayPeopleMarkup(people.slice(0,5),true)+(people.length>5?'<button type="button" class="text-button" data-birthday-action="today">See all birthdays</button>':'')+'</section>':''}
+function birthdaySettingsEntry(){return '<section class="panel settings-panel"><h2 class="side-title">Birthday</h2><p>Share only your birthday month and day with mutual approved followers, or keep it private. Enable your profile guestbook to receive birthday wishes. Never share a birth year or age.</p><div class="dialog-actions"><button type="button" class="secondary" data-birthday-action="settings">Birthday preferences</button><button type="button" class="secondary" data-birthday-action="today">Today’s birthdays</button></div></section>'}
+function birthdayDayOptions(month,day){const max=birthdayDays[Number(month)-1]||31;return '<option value="">Select day</option>'+Array.from({length:max},(_,i)=>'<option value="'+(i+1)+'" '+(Number(day)===i+1?'selected':'')+'>'+(i+1)+'</option>').join('')}
+function birthdaySettingsMarkup(data){
+ const b=data.birthday||{};
+ return '<p>Optional and hidden by default. If you choose to share, only active adult members who mutually follow you and have approved each other can see the month/day and birthday badge. No birth year or age is collected.</p><p class="fineprint">Today follows the Europe/Amsterdam calendar. February 29 birthdays are celebrated on February 28 in non-leap years. People may remember or copy what they have seen. Removing this setting hides and deletes your date; existing approved congratulations remain subject to guestbook deletion controls.</p>'+(data.available?'<form id="birthday-form" data-version="'+e(data.version)+'"><div class="birthday-fields"><label class="field">Birthday month<select name="month" required><option value="">Select month</option>'+birthdayMonths.map((name,i)=>'<option value="'+(i+1)+'" '+(b.month===i+1?'selected':'')+'>'+e(name)+'</option>').join('')+'</select></label><label class="field">Birthday day<select name="day" required>'+birthdayDayOptions(b.month,b.day)+'</select></label></div><label class="legal-check"><input name="reviewed" type="checkbox" required> I choose to share only my birthday month and day with mutual approved followers.</label><p class="error-text" role="alert"></p><button class="primary" type="submit">Share birthday</button></form>':'<p class="notice-box">Birthday sharing is temporarily unavailable. You can still remove a previously shared birthday.</p>')+(data.birthday?'<div class="dialog-actions"><button type="button" class="danger-button" data-birthday-action="withdraw">Hide and remove my birthday</button></div>':'');
+}
+async function birthdaySettings(){const actor=state.me?.id,d=await api('/birthday');if(actor!==state.me?.id)return;dialog('Birthday preferences',birthdaySettingsMarkup(d))}
+async function birthdayTodayOpen(){const actor=state.me?.id,d=await api('/birthday/today');if(actor!==state.me?.id)return;dialog('Birthdays today 🎂','<p>Birthdays shared by your mutual approved friends today, based on the Netherlands calendar.</p>'+birthdayPeopleMarkup(d.people||[]))}
+async function birthdayAction(a,b){
+ if(a==='settings'){await birthdaySettings();return}
+ if(a==='today'){await birthdayTodayOpen();return}
+ if(a==='wish'){if(typeof openGuestbookWish==='function')await openGuestbookWish(b.dataset.id);return}
+ if(a==='withdraw'){if(!confirm('Hide your birthday and delete the saved month and day?'))return;await api('/birthday/withdraw','POST',{confirm:true});dismiss();toast('Birthday hidden.');await loadView({quiet:true});refreshRight()}
+}
+async function birthdaySubmit(f){
+ const d=new FormData(f);if(!d.has('reviewed'))throw Error('Choose whether to share your birthday.');
+ await api('/birthday','POST',{month:Number(d.get('month')),day:Number(d.get('day')),share:true,reviewed:true,version:f.dataset.version});dismiss();toast('Birthday shared with mutual approved followers.');await loadView({quiet:true});refreshRight();
+}
+document.addEventListener('click',async ev=>{const b=ev.target.closest('[data-birthday-action]');if(!b)return;ev.preventDefault();ev.stopImmediatePropagation();if(b.disabled)return;b.disabled=true;try{await birthdayAction(b.dataset.birthdayAction,b)}catch(error){toast(error.message)}finally{b.disabled=false}});
+document.addEventListener('change',ev=>{const f=ev.target.closest('form#birthday-form');if(!f||ev.target.name!=='month')return;const day=f.querySelector('[name=day]'),selected=day.value;day.innerHTML=birthdayDayOptions(ev.target.value,selected);});
+document.addEventListener('submit',async ev=>{const f=ev.target;if(f.id!=='birthday-form')return;ev.preventDefault();ev.stopImmediatePropagation();const b=f.querySelector('button[type=submit]');if(b.disabled||!f.reportValidity())return;b.disabled=true;try{await birthdaySubmit(f)}catch(error){f.querySelector('.error-text').textContent=error.message}finally{b.disabled=false}});

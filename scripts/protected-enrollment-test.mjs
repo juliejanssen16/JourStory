@@ -62,6 +62,9 @@ try{
  assert.deepEqual(await hook2(),{});
  assert.equal((await env.pg.query('SELECT count(*)::int AS n FROM protected_age_proofs WHERE auth_id=$1',[uuid2])).rows[0].n,0);
  assert.equal((await req(uuid2,'/api/me')).data.protectedActive,false);
+ const adultExtras=async()=>{for(const path of ['/api/birthday','/api/birthday/today','/api/guestbooks/preference','/api/guestbooks/'+id,'/api/person/'+id])assert.equal((await req(uuid2,path)).status,403,path);for(const path of ['/api/birthday','/api/birthday/withdraw','/api/guestbooks/preference','/api/guestbooks/withdraw','/api/guestbooks/'+id])assert.equal((await req(uuid2,path,'POST',{enabled:true,reviewed:true,confirm:true,confirmed:true,share:true,month:12,day:23})).status,403,path);assert.equal((await req(uuid2,'/api/guestbook-notes/80000000-0000-4000-8000-000000000003','DELETE')).status,403);};
+ await adultExtras();
+
  assert.ok(!(await req('a','/api/moderation/teen-enrollment')).data.accounts.some(a=>a.auth_id===uuid2));
  assert.equal((await req(uuid2,'/api/teen/feed')).status,403);
  assert.equal((await req(uuid2,'/api/profile','POST',{...terms,handle:'bypass2',display_name:'No',bio:''})).status,403);
@@ -74,8 +77,19 @@ try{
  assert.equal((await req('a','/api/moderation/teen-enrollment','POST',{...decision,expiryConfirmed:false})).status,409);
  assert.equal((await req('a','/api/moderation/teen-enrollment','POST',decision)).status,200);
  assert.equal((await req(uuid2,'/api/me')).data.protectedActive,true);
+ await adultExtras();
  assert.equal((await req(uuid2,'/api/dm/'+id,'POST',{text:'No'})).status,403);
  event2.user.id='80000000-0000-4000-8000-000000000003';assert.equal((await hook2()).error.http_code,403);
+ for(let i=0;i<6;i++)assert.equal((await req('a','/api/teen-invites','POST',{action:'create'})).status,201);
+ assert.equal((await req('a','/api/teen-invites')).data.ownerUnlimited,true);
+ assert.equal((await req('b','/api/teen-invites')).data.ownerUnlimited,false);
+ // b already created an approved legacy invitation and a consumed new link.
+ assert.equal((await req('b','/api/teen-invites','POST',{action:'create'})).status,201);
+ assert.equal((await req('b','/api/teen-invites','POST',{action:'create'})).status,429);
+ await env.pg.query("INSERT INTO auth.users SELECT gen_random_uuid() FROM generate_series(1,250)");
+ assert.equal((await req('a','/api/teen-invites','POST',{action:'create'})).status,429);
+ await env.pg.query("DELETE FROM auth.users WHERE email IS NULL");
+
  await env.pg.query("UPDATE protected_enrollment_control SET allow_requests=false,allow_signup=false,allow_social=false WHERE slot=1");
 
  const control=(await env.pg.query('SELECT allow_requests,allow_signup FROM protected_enrollment_control')).rows[0];assert.deepEqual(control,{allow_requests:false,allow_signup:false});

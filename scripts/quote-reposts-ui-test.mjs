@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
+const esc=x=>String(x??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+let dialog='',listeners={};const ctx={e:esc,state:{me:{id:'b'},protectedEnrollment:false,termsRequired:false},document:{addEventListener(n,f){listeners[n]=f}},dialog:(t,m)=>dialog=m,privacySharingCheck:()=>'<input name="privacyReviewed" required type="checkbox">'};
+vm.createContext(ctx);vm.runInContext(fs.readFileSync('web/quote-reposts-ui.js','utf8'),ctx);
+const original={id:'a-post',author:'a',handle:'friend',revision:1,body:'My <body>'};
+const quote={id:'q',author:'b',quote:{id:'a-post',handle:'friend',preview:'My <body>',truncated:true}};
+assert.match(ctx.quoteRepostButton(original),/data-quote-repost="a-post"/);
+assert.equal(ctx.quoteRepostButton(quote),'');assert.equal(ctx.quoteRepostButton({...original,reel_seconds:10}),'');
+const markup=ctx.quoteRepostMarkup(quote);assert.match(markup,/My &lt;body&gt;…/);assert.match(markup,/data-post="a-post"/);assert.match(markup,/View original/);assert.doesNotMatch(markup,/<img|data-private-media/);
+ctx.quoteRepostComposer(original);assert.match(dialog,/only to people who can still see the exact original/);assert.match(dialog,/name="audienceReviewed" required/);assert.match(dialog,/name="privacyReviewed" required/);assert.match(dialog,/data-revision="1"/);
+const client=fs.readFileSync('web/client.js','utf8');assert.match(client,/quoteRepostMarkup\(p\)/);assert.match(client,/quoteRepostButton\(p\)/);
+console.log('Verified actual quote button, safe escaped reference preview, original navigation, privacy checkbox and follower-only explanation, no quote nesting or Reel interaction collision.');

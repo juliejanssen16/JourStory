@@ -393,3 +393,68 @@
 .protected-avatar{width:42px;height:42px;border-radius:50%;display:inline-grid;place-items:center;flex:none;border:3px solid #ff20a9;background:#fff0fa;color:#802251;overflow:hidden;font-weight:700;vertical-align:middle}
 .protected-avatar img{width:100%;height:100%;object-fit:cover}.protected-photo-preview{width:86px;height:86px;object-fit:cover}.protected-person,.protected-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.protected-tabs{display:flex;flex-wrap:wrap;gap:8px}.protected-top .protected-tabs{width:100%}.protected-message{padding:14px;border:1px solid var(--border,#efc4d5);border-radius:16px;margin:9px 0;max-width:90%;overflow-wrap:anywhere}.protected-message.mine{margin-left:auto;background:#ffe8f5;color:#682b48}.protected-messages{max-height:52vh;overflow:auto}.protected-message p{white-space:pre-wrap}.protected-person details{font-size:.875rem}
 [data-protected-form]{display:grid;gap:12px;margin:12px 0}[data-protected-form] label{display:grid;gap:6px}[data-protected-form] input,[data-protected-form] select,[data-protected-form] textarea{width:100%;min-width:0;box-sizing:border-box}
+
+
+/* Private photo carousels */
+.post-carousel{margin:12px 0;min-width:0}
+.carousel-viewport{position:relative;display:grid;place-items:center;min-height:120px;border-radius:16px;background:var(--panel, #fff5fa);overflow:hidden;touch-action:pan-y}
+.carousel-viewport .carousel-image{display:block;width:100%;height:auto;max-height:58vh;object-fit:contain;max-width:100%;margin:0;border-radius:0}
+.carousel-expanded .carousel-image{max-height:66vh}
+.carousel-viewport:focus-visible,.carousel-arrow:focus-visible,.carousel-dot:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+.carousel-counter{position:absolute;top:10px;right:10px;padding:5px 10px;border-radius:99px;background:#302535db;color:white;font-size:12px;line-height:1.4;pointer-events:none}
+.carousel-navigation{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:9px 0 0}
+.carousel-navigation .carousel-arrow{min-width:42px;min-height:42px;padding:4px 14px;font-size:24px;line-height:1}
+.carousel-dots{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:3px}
+.carousel-dot{width:26px;height:35px;padding:0;border:0;background:transparent;color:inherit;display:grid;place-items:center;cursor:pointer}
+.carousel-dot::before{content:'';width:8px;height:8px;display:block;border:1px solid currentColor;border-radius:50%;opacity:.45}
+.carousel-dot.active::before{width:9px;height:9px;background:currentColor;opacity:1}
+.carousel-alt{font-size:.79rem;line-height:1.45;opacity:.72;margin:4px 0 0;overflow-wrap:anywhere}
+.carousel-draft{display:grid;gap:10px;margin:12px 0}
+.carousel-draft-item{display:grid;grid-template-columns:minmax(90px,130px) minmax(0,1fr);align-items:center;gap:12px;border:1px solid var(--border,#e7d4dc);border-radius:14px;padding:10px}
+.carousel-draft-item .photo-preview{margin:0;min-width:0}
+.carousel-draft-item .photo-preview img{max-height:125px;max-width:100%;object-fit:contain}
+.carousel-draft-item .field{margin:0;min-width:0}
+.carousel-draft-item input{width:100%;min-width:0}
+@media(max-width:420px){.carousel-draft-item{grid-template-columns:74px minmax(0,1fr);gap:8px;padding:8px}.carousel-navigation{gap:4px}.carousel-dot{width:23px}.carousel-viewport .carousel-image{max-height:48vh}}
+
+
+/* Topic browser */
+.topic-browse-button{flex:none;white-space:normal;text-align:center;max-width:48%}.topic-search,.topic-list{margin-bottom:16px}.topic-search h2,.topic-list h2{font-size:1.04rem;margin-bottom:10px}.topic-search .search-form{margin:0 0 7px}.topic-grid{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.topic-chip{max-width:100%;flex-wrap:wrap;overflow-wrap:anywhere;white-space:normal;text-align:left}.topic-chip small{color:var(--muted);font-weight:500}.topic-exact{margin-top:12px}.topic-exact p{font-size:.82rem;margin-bottom:5px}.topic-empty{margin-top:12px}.topic-link{color:var(--rose-dark);font-weight:700;cursor:pointer}.topic-search .search-input{min-width:0}@media(max-width:420px){.topic-search .search-form{flex-wrap:wrap}.topic-search .search-input{min-width:100%}.topic-search .primary{width:100%}}
+
+
+/* Quiet, responsive reference card: no duplicated original media or text snapshot. */
+.quote-repost-preview{min-width:0;margin:.65rem 0;padding:.85rem 1rem;border:1px solid var(--edge);border-left:3px solid var(--rose);border-radius:14px;background:var(--soft2);overflow-wrap:anywhere}
+.post .quote-repost-preview{margin:.65rem 18px}
+.quote-repost-label{display:block;font-size:.83rem;font-weight:650;color:var(--muted,#857487)}
+.quote-repost-preview p{margin:.5rem 0;font-size:.94rem;white-space:pre-wrap;overflow-wrap:anywhere}
+.quote-repost-preview .secondary{font-size:.82rem;padding:.4rem .7rem}
+.quote-repost-button{display:inline-flex;align-items:center;gap:.2rem;white-space:nowrap}
+@media(max-width:480px){.quote-repost-button span{display:none}.quote-repost-preview{padding:.75rem}.post .quote-repost-preview{margin:.65rem 13px}}
+
+
+/* Private profile shelves: compact on phones, spacious wherever there is room. */
+.profile-shelves-panel{margin:0 0 18px;min-width:0}
+.shelf-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.shelf-heading h2{margin:0;font-size:1.04rem}.shelf-heading p{margin:5px 0 0}
+.shelf-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px}
+.shelf-card{border:1px solid var(--edge);background:var(--soft2,var(--card));border-radius:16px;padding:13px;min-width:0}
+.shelf-card h3{font-size:.92rem;margin:0 0 9px;color:var(--accent-strong,var(--rose-dark))}
+.shelf-card ol{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.shelf-card li{padding:9px 10px;border:1px solid var(--edge);border-radius:11px;background:var(--card);overflow-wrap:anywhere;white-space:pre-wrap}
+.shelf-card li strong{display:block;font-weight:650;font-size:.88rem}
+.shelf-card li small{display:block;color:var(--muted);font-size:.77rem;line-height:1.45;margin-top:3px}
+.shelf-note,.shelf-empty{margin:12px 0 0}.shelf-empty{color:var(--muted);font-size:.86rem}
+.shelf-editor{display:grid;gap:12px;margin:17px 0}.shelf-edit-category{min-width:0;display:grid;gap:10px;border:1px solid var(--edge);border-radius:14px;padding:12px;margin:0}
+.shelf-edit-category legend{padding:0 7px;font-size:.94rem;font-weight:650;color:var(--accent-strong,var(--rose-dark))}
+.shelf-edit-category>button{justify-self:start}.shelf-edit-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px;border:1px solid var(--edge);border-radius:12px;background:var(--card);min-width:0}
+.shelf-edit-row .field{min-width:0;margin:0}.shelf-edit-row input{min-width:0;width:100%}.shelf-edit-actions{grid-column:1/-1;display:flex;gap:7px;flex-wrap:wrap;justify-content:flex-end}
+.shelf-edit-actions button{min-width:40px}.shelf-report-evidence{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:480px){.shelf-edit-row{grid-template-columns:1fr}.shelf-grid{grid-template-columns:1fr}.shelf-heading>button{width:auto}.shelf-edit-actions{justify-content:flex-start}}
+
+/* Optional birthdays · no age/year */
+.birthday-badge{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;border:1px solid var(--edge);background:var(--card);border-radius:16px;padding:.7rem .9rem;margin:.75rem 0}
+.birthday-badge>div{flex:1;min-width:0}.birthday-badge strong,.birthday-badge small,.birthday-person strong,.birthday-person small{display:block;overflow-wrap:anywhere}
+.birthday-cake{font-size:1.55rem;line-height:1}.birthday-badge small,.birthday-person small{font-size:.8rem;opacity:.8}.birthday-today{background:var(--soft2,var(--card))}
+.birthday-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.8rem}.birthday-fields select{width:100%;min-height:44px}
+.birthday-people{display:grid;gap:.5rem}.birthday-person{display:flex;justify-content:space-between;align-items:center;gap:.5rem}.birthday-person>button:first-child{display:flex;align-items:center;gap:.5rem;text-align:left;min-width:0}.birthday-person>button{min-height:44px}
+@media(max-width:550px){.birthday-badge .primary{width:100%}.birthday-fields{grid-template-columns:1fr}}

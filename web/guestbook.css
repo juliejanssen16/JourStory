@@ -1,0 +1,17 @@
+.guestbook-profile{margin-bottom:18px}
+.guestbook-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.guestbook-heading h2{font-size:1.13rem;margin-bottom:4px}
+.guestbook-notes{display:grid;gap:9px;margin:12px 0}
+.guestbook-note{display:flex;align-items:flex-start;gap:10px;padding:13px;border:1px solid var(--edge);background:var(--soft2);border-radius:14px;min-width:0}
+.guestbook-note:nth-child(3n+2){background:var(--soft)}
+.guestbook-note.guestbook-pending{border-style:dashed}
+.guestbook-sticker{display:grid;place-items:center;width:39px;height:39px;flex:none;font-size:1.45rem;border-radius:12px;background:var(--card)}
+.guestbook-note-copy{flex:1;min-width:0;overflow-wrap:anywhere}
+.guestbook-note-copy strong,.guestbook-note-copy small{display:block}
+.guestbook-note-copy small{font-size:.76rem;color:var(--muted)}
+.guestbook-note-copy p{white-space:pre-wrap;color:var(--ink);margin:7px 0}
+.guestbook-note-actions{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.guestbook-note-actions button{min-height:36px;font-size:.81rem;padding:6px 9px}
+#guestbook-note-form{margin-top:16px;border-top:1px solid var(--edge);padding-top:12px}
+#guestbook-note-form h3{margin-bottom:8px}
+@media(max-width:480px){.guestbook-heading button{width:100%}.guestbook-note{padding:10px}.guestbook-sticker{width:32px;height:32px}}

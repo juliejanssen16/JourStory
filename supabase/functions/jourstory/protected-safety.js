@@ -1,6 +1,6 @@
 import {protectedPhotoReview} from './protected-photo.js';
 const protectedCleanAdultText=s=>typeof s==='string'&&s===s.normalize('NFKC').trim()&&s.length>0&&[...s].length<=500&&!/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u206f]/u.test(s)&&!/@|https?:|www\.|(?:\b[a-z0-9-]+\.)+[a-z]{2,}\b|\b[a-z0-9-]+\s*\[?dot\]?\s*(?:com|nl|net|org|io|gg)\b|(?:\d[\s()+.\-]*){7,}|(?:snapchat|telegram|discord|whats\s*app|instagram|signal)\s*[:=]/i.test(s);
-const protectedAdultVisible="p.audience='global' AND p.hidden=0 AND p.image_key IS NULL AND p.gif_id IS NULL AND NOT EXISTS(SELECT 1 FROM reels r WHERE r.post=p.id) AND NOT EXISTS(SELECT 1 FROM voice_notes v WHERE v.post=p.id) AND NOT EXISTS(SELECT 1 FROM post_collaborations c WHERE c.post=p.id) AND NOT EXISTS(SELECT 1 FROM polls q WHERE q.post=p.id)";
+const protectedAdultVisible="p.audience='global' AND p.hidden=0 AND p.image_key IS NULL AND p.gif_id IS NULL AND NOT EXISTS(SELECT 1 FROM reels r WHERE r.post=p.id) AND NOT EXISTS(SELECT 1 FROM voice_notes v WHERE v.post=p.id) AND NOT EXISTS(SELECT 1 FROM post_collaborations c WHERE c.post=p.id) AND NOT EXISTS(SELECT 1 FROM polls q WHERE q.post=p.id) AND NOT EXISTS(SELECT 1 FROM quote_reposts q WHERE q.post=p.id)";
 // Snapshot validity is rechecked on every read so editing, changing the audience,
 // attaching media, deleting or withdrawing profile consent immediately revokes exposure.
 export async function protectedReviewedPosts(db,member,{rows,json}){
