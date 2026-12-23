@@ -1,0 +1,6 @@
+# Optional remembered login
+- Email sign-in defaults to the current tab. The unchecked "Keep me signed in" checkbox is optional, separate from comfort-storage consent, and not necessary to use any feature.
+- Selecting it after successful authentication stores the Supabase session (access and refresh tokens, not password) in this browser under the existing auth key plus `-remembered-v1`, with a fixed maximum 30-day expiry. The device record is not an analytics identifier and is not transmitted separately. PKCE and recovery remain tab-only.
+- Sign out clears the remembered session and requests server-side revocation for the current session. Clearing site storage also removes the local record. Other tabs using that same remembered record reload when it is cleared; expiry is enforced when read, when returning to the site, and during active use. Supabase may expire/revoke the session sooner.
+- Only use on private devices. A person with access to the browser or a successful same-origin script attack could access an active session. Existing restrictive CSP, no third-party executable scripts, private access policies, and server-side authentication remain in place. No passwords, extra providers, trackers or billing changes.
+- Privacy notice explains the feature in English and Dutch. The separate optional comfort setting remains unchanged.

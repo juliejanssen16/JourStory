@@ -1,7 +1,15 @@
 import {createClient} from '@supabase/supabase-js';
+import {createAuthStorage} from './auth-storage.js';
 const cfg=window.JOURSTORY_CONFIG;
 if(!cfg?.url||!cfg?.key)throw Error('JourStory sign-in is not configured.');
-const auth=createClient(cfg.url,cfg.key,{auth:{persistSession:true,storage:window.sessionStorage,autoRefreshToken:true,detectSessionInUrl:true,flowType:'pkce'}});
+const sessionKey='sb-'+new URL(cfg.url).hostname.split('.')[0]+'-auth-token';
+const authStorage=createAuthStorage(window,sessionKey,{forceTemporary:new URLSearchParams(location.search).has('code')});
+const auth=createClient(cfg.url,cfg.key,{auth:{persistSession:true,storageKey:sessionKey,storage:authStorage.storage,autoRefreshToken:true,detectSessionInUrl:true,flowType:'pkce'}});
+const checkRememberedSession=event=>{if(authStorage.onStorageChange(event))location.replace(location.origin+location.pathname)};
+window.addEventListener('storage',checkRememberedSession);
+window.addEventListener('pageshow',()=>checkRememberedSession());
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkRememberedSession()});
+setInterval(()=>checkRememberedSession(),60000);
 const apiRoot=cfg.url+'/functions/v1/jourstory';
 let config={registrationOpen:false,emailRegistration:false,googleReady:false},recovering=false;
 auth.auth.onAuthStateChange((event)=>{if(event==='PASSWORD_RECOVERY'){recovering=true;setTimeout(()=>window.dispatchEvent(new CustomEvent('jourstory-recovery')),0)}});
@@ -34,12 +42,13 @@ async function subscribeDmSignal(onChange,onStatus){
  return ()=>{void auth.removeChannel(channel);};
 }
 window.JSAuth={api,ready,media,refreshPrivateMedia,config:()=>config,recovering:()=>recovering,clearMedia,subscribeDmSignal,
- async signIn(email,password){const {data,error}=await auth.auth.signInWithPassword({email,password});providerError(error);if(!data?.session)throw Error('No sign-in session was returned. Please try again.');return true;},
+ async signIn(email,password,remember=false){authStorage.temporary();const {data,error}=await auth.auth.signInWithPassword({email,password});providerError(error);if(!data?.session)throw Error('No sign-in session was returned. Please try again.');return {remembered:remember===true&&authStorage.remember()};},
+ remembered:()=>authStorage.remembered(),
  async signUp(email,password,policy){if(!config.registrationOpen||!config.emailRegistration)throw Error('Email registration is not available yet.');if(!policy?.ageConfirmed||!policy.acceptTerms||!policy.privacyAcknowledged||!policy.version)throw Error('Please review and check all three boxes.');const {data,error}=await auth.auth.signUp({email,password,options:{emailRedirectTo:currentUrl(),data:{jourstory_age_confirmed:true,jourstory_terms_accepted:true,jourstory_privacy_acknowledged:true,jourstory_policy_version:policy.version}}});providerError(error);return !!data.session},
  async google(){if(!config.googleReady)throw Error('Google sign-in is not ready yet.');const {error}=await auth.auth.signInWithOAuth({provider:'google',options:{redirectTo:currentUrl()}});providerError(error)},
  async reset(email){const {error}=await auth.auth.resetPasswordForEmail(email,{redirectTo:currentUrl()});if(error&&error.status===429)throw Error('Please wait before trying again.');if(error&&error.status>=500)throw Error('Email delivery is temporarily unavailable. Please try again later.');return true;},
- async verifyCode(email,token,purpose){const {data,error}=await auth.auth.verifyOtp({email,token,type:purpose==='reset'?'recovery':'email'});providerError(error);if(!data?.session)throw Error('Verification did not return a session. Please try again.');if(purpose==='reset')recovering=true;return true;},
+ async verifyCode(email,token,purpose){authStorage.temporary();const {data,error}=await auth.auth.verifyOtp({email,token,type:purpose==='reset'?'recovery':'email'});providerError(error);if(!data?.session)throw Error('Verification did not return a session. Please try again.');if(purpose==='reset')recovering=true;return true;},
  async resendCode(email){const {error}=await auth.auth.resend({type:'signup',email});providerError(error);return true;},
  async changePassword(password){const {error}=await auth.auth.updateUser({password});providerError(error);recovering=false;return 'Your password has been updated.'},
- async signOut(){clearMedia();await auth.auth.signOut({scope:'local'});location.href=currentUrl()}
+ async signOut(){clearMedia();try{await auth.auth.signOut({scope:'local'})}finally{authStorage.clear();location.replace(currentUrl())}}
 };

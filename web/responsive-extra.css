@@ -198,3 +198,21 @@ label.sharing-check>input[type=checkbox] {inline-size:20px;block-size:20px;min-i
 @media (max-width:650px) {
   .post>.gif-media:not(.gif-cover) {margin-inline:13px;inline-size:min(calc(100% - 26px),480px);max-inline-size:calc(100% - 26px)}
 }
+
+/* Device sign-in choice and mobile browser chrome: retain visible keyboard
+   focus while replacing native blue tap highlights and scrollbar accents. */
+.remember-login {display:grid;grid-template-columns:22px minmax(0,1fr);align-items:start;gap:10px;padding:12px 14px;margin:12px 0;background:var(--soft2);border:1px solid var(--edge);border-radius:12px;cursor:pointer;min-height:44px}
+.remember-login input {width:20px;height:20px;margin:3px 0 0;accent-color:var(--rose)}
+.remember-login strong,.remember-login small {display:block}
+.remember-login small {color:var(--muted);font-size:.77rem;line-height:1.55;margin-top:3px}
+@media (max-width:650px) {
+  html {background:#fcf8fa;overflow-x:clip;overscroll-behavior-x:none;scrollbar-color:#d9bacb transparent}
+  body {overflow-x:clip;max-inline-size:100%;-webkit-tap-highlight-color:rgba(173,71,121,.12)}
+  .shell {inline-size:100%;max-inline-size:100%;border-inline:0;box-shadow:none}
+  main {border-inline:0}
+  .mobile-header {padding-top:max(8px,env(safe-area-inset-top,0px))}
+  :is(.story-list,.dm-thread,dialog,#mobile-nav) {scrollbar-color:#d9bacb transparent}
+  :is(.story-list,.dm-thread,dialog,#mobile-nav)::-webkit-scrollbar-thumb {background:#d9bacb;border-radius:10px}
+  input[type=checkbox],input[type=radio],input[type=range] {accent-color:var(--rose)}
+  :focus-visible {outline-color:var(--rose)}
+}

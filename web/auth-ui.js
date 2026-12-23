@@ -5,7 +5,7 @@ function authDialog(mode='signin'){
  (config.googleReady&&!reset?'<button type="button" class="secondary auth-google" data-auth-action="google">Continue with Google</button><div class="auth-divider">or use email</div>':'')+
  '<form id="jourstory-auth-form" data-mode="'+mode+'"><div class="field"><label for="auth-email">Email address</label><input id="auth-email" name="email" type="email" required maxlength="254" autocomplete="email"></div>'+
  (reset?'':'<div class="field"><label for="auth-password">Password</label><input id="auth-password" name="password" type="password" required '+(signup?'minlength="15" autocomplete="new-password"':'autocomplete="current-password"')+' maxlength="128">'+(signup?'<small>Use at least 15 characters, preferably a unique passphrase.</small>':'')+'</div>')+
- (signup?legalChecks():'')+
+ (signup?legalChecks():reset?'':'<label class="remember-login"><input type="checkbox" name="rememberLogin" id="remember-login" aria-describedby="remember-login-help"><span><strong>Keep me signed in</strong><small id="remember-login-help">On this browser for up to 30 days. Only choose this on a private device. Sign out anytime to clear the saved login. </small></span></label>')+
  '<p class="error-text" role="alert"></p><button class="primary auth-submit" type="submit">'+title+'</button></form><div class="dialog-actions">'+
  (reset||signup?'<button class="text-button" data-auth-action="signin">Back to sign in</button>':'<button class="text-button" data-auth-action="reset">Forgot password?</button><button class="text-button" data-auth-action="verify">Verify email with a code</button>')+
  (config.registrationOpen&&config.emailRegistration&&!signup&&!reset?'<button class="text-button" data-auth-action="signup">Create an account</button>':'')+'</div>'+
@@ -41,7 +41,7 @@ function bindAuthForm(form){
    else if(form.id==='jourstory-code-form'){await JSAuth.verifyCode(email,form.querySelector('[name=code]').value,form.dataset.mode);if(form.dataset.mode==='reset'){recoveryDialog();return;}dismiss();toast('Email verified.');await init();return;}
    else if(form.dataset.mode==='signup'){if(await JSAuth.signUp(email,password,acceptancePayload(form))){dismiss();await init();return;}verificationDialog(email,'signup');return;}
    else if(form.dataset.mode==='reset'){await JSAuth.reset(email);verificationDialog(email,'reset');return;}
-   else{await JSAuth.signIn(email,password);dismiss();toast('Signed in.');await init();return;}
+   else{const remember=form.querySelector('[name=rememberLogin]')?.checked===true;const result=await JSAuth.signIn(email,password,remember);dismiss();toast(remember?(result?.remembered?'Signed in. This device will remember you.':'Signed in for this tab only; your browser could not save the login.'):'Signed in.');await init();return;}
    if(message){dismiss();toast(message)}
   }catch(error){errorBox.textContent=error?.message||'Sign-in failed. Please try again.'}
   finally{pending=false;button.disabled=false;button.textContent=original}
