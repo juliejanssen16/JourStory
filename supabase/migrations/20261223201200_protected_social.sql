@@ -3,7 +3,7 @@ SET LOCAL search_path TO jourstory,public;
 ALTER TABLE protected_enrollment_control ADD COLUMN allow_social boolean NOT NULL DEFAULT false;
 CREATE TABLE protected_members(
  id text PRIMARY KEY,auth_id text UNIQUE NOT NULL REFERENCES protected_enrollments(auth_id) ON DELETE CASCADE,
- display_name text NOT NULL DEFAULT 'New member' CHECK(length(display_name) BETWEEN 1 AND 32),
+ handle text UNIQUE CHECK(handle ~ '^[a-z0-9_]{3,24}$'), display_name text NOT NULL DEFAULT 'New member' CHECK(length(display_name) BETWEEN 1 AND 32),
  active boolean NOT NULL DEFAULT true
 );
 -- No public/API insertion path exists for proof or active protected membership.
@@ -11,9 +11,10 @@ CREATE TABLE protected_members(
 CREATE TABLE protected_age_proofs(
  auth_id text PRIMARY KEY REFERENCES protected_enrollments(auth_id) ON DELETE CASCADE,
  age smallint NOT NULL CHECK(age BETWEEN 15 AND 17),guardian_confirmed boolean NOT NULL DEFAULT false,
- method text NOT NULL CHECK(method IN ('provider-verified','owner-confirmed-known-family')),
+ method text NOT NULL CHECK(method IN ('provider-verified','owner-confirmed-in-person')),
+ reviewer text, confirmation_statement text,
  checked_at timestamptz NOT NULL DEFAULT clock_timestamp(),expires timestamptz NOT NULL,
- CHECK(expires>checked_at AND expires<=checked_at+interval '90 days'),CHECK(age>=16 OR guardian_confirmed)
+ CHECK(expires>checked_at AND expires<=checked_at+interval '90 days'),CHECK(age>=16 OR guardian_confirmed),CHECK(method<>'owner-confirmed-in-person' OR (reviewer IS NOT NULL AND confirmation_statement IS NOT NULL))
 );
 ALTER TABLE protected_members ENABLE ROW LEVEL SECURITY;
 ALTER TABLE protected_age_proofs ENABLE ROW LEVEL SECURITY;

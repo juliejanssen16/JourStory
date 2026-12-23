@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import {pgAdapter} from '../supabase/functions/jourstory/db-adapter.js';
 export async function makeEnv(){
  const pg=new PGlite();
- await pg.exec("CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE supabase_auth_admin; CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid);");
+ await pg.exec("CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE supabase_auth_admin; CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid,email text,email_confirmed_at timestamptz);");
  await pg.exec(readFileSync(new URL('../supabase/migrations/20261222185400_jourstory.sql',import.meta.url),'utf8'));
  await pg.exec(readFileSync(new URL('../supabase/migrations/20261222194900_safety.sql',import.meta.url),'utf8'));
  await pg.exec(readFileSync(new URL('../supabase/migrations/20261222200600_contact_requests.sql',import.meta.url),'utf8'));

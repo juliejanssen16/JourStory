@@ -66,3 +66,9 @@ export async function sendWaitlistAlert(config,fetcher=fetch){
  if(!config?.ready||!config.key||config.sender!=='no-reply@notify.jourstory.nl')return false;
  try{const response=await fetcher('https://api.brevo.com/v3/smtp/email',{method:'POST',headers:{'api-key':config.key,'content-type':'application/json',accept:'application/json'},body:JSON.stringify({sender:{name:'JourStory',email:config.sender},to:[{email:'jourhelp@icloud.com'}],subject:'New JourStory access request',textContent:'A new access request is waiting for private review. Open JourStory and go to Moderation → Access requests: https://jourstory.nl/#moderation. No applicant information is included in this alert.'}),redirect:'error',signal:AbortSignal.timeout(6000)});return response.ok}catch{return false}
 }
+
+// Owner-only generic email; no minor identity, name, username, email, photo or age is transmitted.
+export async function sendTeenVerificationAlert(config,fetcher=fetch){
+ if(!config?.ready||!config.key||config.sender!=='no-reply@notify.jourstory.nl')return false;
+ try{const response=await fetcher('https://api.brevo.com/v3/smtp/email',{method:'POST',headers:{'api-key':config.key,'content-type':'application/json',accept:'application/json'},body:JSON.stringify({sender:{name:'JourStory',email:config.sender},to:[{email:'jourhelp@icloud.com'}],subject:'New JourStory verification request',textContent:'A protected account is waiting for private in-person verification review. Sign in to JourStory and go to Moderation → Teen moderation: https://jourstory.nl/#moderation. No applicant information is included in this alert.'}),redirect:'error',signal:AbortSignal.timeout(6000)});return response.ok}catch{return false}
+}

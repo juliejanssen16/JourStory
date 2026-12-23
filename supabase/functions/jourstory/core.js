@@ -1,5 +1,5 @@
 import {protectedSafetyRoute} from './protected-safety.js';
-import {protectedEnrollmentRoute,protectedInviteRoute} from './protected-enrollment.js';
+import {protectedEnrollmentRoute,protectedInviteRoute,protectedManualReview} from './protected-enrollment.js';
 import {voiceAvailable,voiceControl,voicePrepare,voiceAttach,voiceMeta,voiceHas,voiceCaptureReport,voiceCleanup,voiceExport,voiceMedia} from './voice-notes.js';
 import {collabRoute,collabExport,collabCleanup} from './collab-posts.js';
 import {verifiedRoute,verifiedOwner,verifiedCleanup} from './verified-badges.js';
@@ -616,6 +616,7 @@ export async function handler(request,env,identity=null){
  }
 
  if(['/api/teen-safe/profile','/api/teen-safe/posts','/api/moderation/teen-safe','/api/moderation/teen-reports','/api/moderation/teen-photos'].includes(path))return protectedSafetyRoute(request,env,me,verifiedOwner(identity,env,admin),{first,rows,run,json,err,body});
+ if(path==='/api/moderation/teen-enrollment')return protectedManualReview(request,env,me,verifiedOwner(identity,env,admin),{first,rows,run,json,err,body});
  if(path==='/api/teen-invites'||path==='/api/moderation/teen-invites')return protectedInviteRoute(request,env,me,verifiedOwner(identity,env,admin),{first,rows,run,json,err,body});
  if(path==='/api/voice/owner')return voiceControl(request,env,verifiedOwner(identity,env,admin),{body});
  if(path.startsWith('/media/voice-report/')&&method==='GET')return voiceMedia(request,env,me,verifiedOwner(identity,env,admin),{reports:true});
