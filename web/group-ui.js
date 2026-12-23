@@ -1,0 +1,75 @@
+/* Private fixed-roster groups. Reuse existing private DM invalidations. */
+const groupIcons={heart:'♡',flower:'✿',star:'★',moon:'☾',sparkle:'✦',coffee:'☕',rainbow:'🌈',friends:'🫶'};
+let dmGroupId=null,groupFingerprint='',groupInboxFingerprint='',groupBusy=false,groupLastRead=0,groupReadKey='',groupDrafts=new Map();
+const groupRules='Only invited adults who all mutually follow each other and have enabled messaging can join. Everyone must accept this exact roster before chatting. The roster is fixed. Leaving, declining, unfollowing, blocking, disabling messaging, pausing membership or deleting an account closes the group for everyone and deletes its ordinary messages immediately, even before the normal 30-day expiry. Reported evidence remains for up to 30 days. Messages are not end-to-end encrypted. Do not send sensitive information, external links, personal contact details or explicit/illegal material.';
+function groupIcon(name){return groupIcons[name]||'♡'}
+function groupInboxMarkup(items=[]){
+ return items.length?items.map(g=>'<button type="button" class="dm-peer group-peer" data-action="dm-group-open" data-id="'+e(g.id)+'"><span class="group-avatar" aria-hidden="true">'+(g.state==='closed'?'×':groupIcon(g.icon))+'</span><span><strong>'+e(g.state==='closed'?'Closed group':g.name)+'</strong><small>'+e(g.state==='closed'?'Access ended · history deleted':g.state==='pending'?(g.accepted?'Waiting for everyone':'Invitation · review members'):'Private group · '+g.rosterSize+' members')+'</small></span>'+(g.state==='active'&&g.unread?'<span class="dm-unread">'+e(g.unread)+' unread</span>':'')+'</button>').join(''):'<p class="fineprint">Create a private group with two or more mutual connections.</p>';
+}
+function groupInboxPanel(d){groupInboxFingerprint=JSON.stringify(d.groups||[]);return '<section class="panel dm-inbox group-inbox"><div class="group-heading"><div><h2>Private groups</h2><p>All members approve a fixed roster before messaging.</p></div><button class="primary" data-action="dm-group-create" type="button">＋ New group</button></div><div id="dm-group-list">'+groupInboxMarkup(d.groups||[])+'</div></section>'}
+function groupUpdateInbox(d){const slot=main.querySelector('#dm-group-list'),stamp=JSON.stringify(d.groups||[]);if(slot&&stamp!==groupInboxFingerprint){slot.innerHTML=groupInboxMarkup(d.groups||[]);groupInboxFingerprint=stamp}}
+function groupReset(){dmGroupId=null;groupFingerprint='';groupReadKey='';groupLastRead=0;groupDrafts.clear();if(typeof gifDrafts!=='undefined')for(const key of gifDrafts.keys())if(key.startsWith('group:'))gifDrafts.delete(key);}
+async function groupCreateDialog(){
+ const data=await api('/dm');if(!data.available||!data.enabled)return toast('Enable private messaging first.');
+ const peers=data.peers||[];if(peers.length<2)return toast('You need two or more mutual followers with messaging enabled.');
+ dialog('New private group','<form id="dm-group-create-form"><p>'+e(groupRules)+'</p><label class="field">Group name<input name="name" maxlength="48" required placeholder="Friends ✿"></label><label class="field">Group icon<select name="icon">'+Object.entries(groupIcons).map(([v,icon])=>'<option value="'+e(v)+'">'+e(icon+' '+v)+'</option>').join('')+'</select></label><fieldset class="group-picker"><legend>Choose 2–7 mutual followers</legend>'+peers.map(p=>'<label class="legal-check"><input type="checkbox" name="member" value="'+e(p.id)+'"> '+e(p.display_name)+' (@'+e(p.handle)+')</label>').join('')+'</fieldset><p class="fineprint">Everyone selected must also mutually follow every other selected member.</p><label class="legal-check"><input type="checkbox" name="reviewed" required> I reviewed this fixed roster and understand that ending access closes the group and deletes the ordinary messages for all participants.</label>'+privacySharingCheck()+'<p class="error-text" role="alert"></p><div class="dialog-actions"><button type="button" class="secondary" data-action="close">Cancel</button><button type="submit" class="primary">Send private invitations</button></div></form>');
+}
+function groupRosterMarkup(roster){return '<ul class="group-roster">'+roster.map(p=>'<li><span><strong>'+e(p.display_name)+'</strong> <small>@'+e(p.handle)+'</small></span><small class="fineprint">'+(p.accepted_at?'✓ Accepted':'Awaiting consent')+'</small></li>').join('')+'</ul>'}
+function groupThreadMarkup(chat){
+ return chat.messages.length?chat.messages.map(m=>{
+  const p=chat.roster.find(x=>x.id===m.author),mine=m.author===state.me.id;
+  return '<article class="dm-message '+(mine?'mine':'theirs')+'"><div class="dm-bubble"><strong class="group-author">'+e(mine?'You':p?.display_name||'Member')+'</strong>'+(m.body?'<p>'+e(m.body)+'</p>':'')+(m.gif_id?gifMarkup(m.gif_id):'')+'<small>'+e(new Date(m.created).toLocaleString())+'</small></div><div class="dm-msg-actions">'+(mine?'<button class="text-button" type="button" data-action="dm-group-delete-message" data-id="'+e(m.id)+'">Delete for group</button>':'<button class="text-button" type="button" data-action="dm-group-report" data-id="'+e(m.id)+'">Report</button>')+'</div></article>';
+ }).join(''):'<div class="dm-empty"><h3>Say hello ♡</h3><p>Your private group is ready.</p></div>';
+}
+function groupRender(chat){
+ const g=chat.group,id=g.id;groupFingerprint=JSON.stringify(chat);dmLastPoll=Date.now();
+ if(g.state==='closed'){groupDrafts.delete(id);gifDrafts.delete('group:'+id);main.innerHTML=head('Closed group','Access has ended.','<button class="secondary" data-action="dm-group-back">All messages</button>')+'<section class="panel"><h2>This group is closed</h2><p>The fixed roster is no longer available, an invitation expired, or someone declined or left. Its ordinary message history has been deleted or is unavailable; the group cannot reopen. Create a new group with a new set of approvals.</p></section>';return}
+ const title=groupIcon(g.icon)+' '+g.name,close='<button type="button" class="danger-button" data-action="dm-group-leave" data-id="'+e(id)+'">'+(g.state==='pending'?'Decline / close group':'Leave & close group')+'</button>';
+ if(g.state==='pending'){
+  main.innerHTML=head(title,'Private group invitation · expires after 7 days','<button class="secondary" data-action="dm-group-back">All messages</button>')+'<section class="panel"><h2>Review the exact roster</h2>'+groupRosterMarkup(chat.roster)+'<p>'+e(groupRules)+'</p>'+(g.accepted?'<p class="notice-box">You accepted. Waiting for the other invited members. No messages can be sent yet.</p>':'<form id="dm-group-accept-form" data-id="'+e(id)+'" data-roster="'+e(chat.rosterKey)+'"><label class="legal-check"><input name="reviewed" type="checkbox" required> I approve this exact group, understand the privacy rules and agree to the permanent closure and deletion rules above.</label><p class="error-text" role="alert"></p><button class="primary" type="submit">Accept invitation</button></form>')+'<div class="dialog-actions">'+close+'</div></section>';return;
+ }
+ main.innerHTML=head(title,'Private fixed-roster group','<button class="secondary" data-action="dm-group-back">All messages</button>')+'<section class="panel dm-chat group-chat"><div class="dm-chat-head"><span class="group-avatar" aria-hidden="true">'+groupIcon(g.icon)+'</span><div><strong>'+e(g.name)+'</strong><small>'+g.rosterSize+' participants · 30-day expiry · live refresh</small></div><div class="dm-tools"><button class="secondary" data-action="dm-group-refresh">Refresh</button>'+close+'</div></div><details><summary>Group members and privacy rules</summary>'+groupRosterMarkup(chat.roster)+'<p class="fineprint">'+e(groupRules)+'</p></details><div class="dm-thread group-thread" aria-label="Group conversation">'+groupThreadMarkup(chat)+'</div><form id="dm-group-send-form" data-id="'+e(id)+'"><label class="comment-compose-label">Your message<textarea name="text" rows="4" maxlength="1000" placeholder="Write a kind message or choose a GIF…">'+e(groupDrafts.get(id)||'')+'</textarea></label><div class="compose-assists">'+emojiControl()+gifControl('group:'+id)+'</div>'+privacySharingCheck()+'<p class="error-text" role="alert"></p><button class="primary" type="submit">Send message</button></form></section>';
+ const thread=main.querySelector('.group-thread');thread.scrollTop=thread.scrollHeight;
+}
+async function groupRead(chat){
+ if(document.hidden||state.view!=='messages'||dmGroupId!==chat.group.id||chat.group.state!=='active')return;
+ const max=Math.max(0,...chat.messages.map(m=>Number(m.created)||0));
+ if(!max||groupReadKey===chat.group.id&&groupLastRead>=max)return;
+ try{await api('/groups/'+chat.group.id+'/read','POST',{through:max});if(dmGroupId===chat.group.id){groupReadKey=chat.group.id;groupLastRead=max;if(typeof pushRefresh==='function')pushRefresh(true)}}catch{}
+}
+async function groupLoad(seq){
+ const id=dmGroupId,actor=state.me?.id;try{const chat=await api('/groups/'+id);if(seq!==state.seq||dmGroupId!==id||actor!==state.me?.id)return;groupRender(chat);await groupRead(chat)}
+ catch(error){if(seq===state.seq&&dmGroupId===id){groupReset();await loadView({quiet:true});toast(error.message)}}
+}
+async function groupPoll(force=false,signal=false){
+ if(groupBusy||document.hidden||state.view!=='messages'||!dmGroupId||!state.me||state.termsRequired||state.privacyPaused||state.suspension||state.communityPaused||document.querySelector('#dialog[open],#cookie-dialog[open]'))return;
+ if(!force&&!signal&&Date.now()-dmLastPoll<10000)return;if(!force&&main.querySelector('button:disabled'))return;
+ groupBusy=true;dmLastPoll=Date.now();const id=dmGroupId,seq=state.seq,actor=state.me.id;
+ const current=()=>!document.hidden&&state.view==='messages'&&state.seq===seq&&dmGroupId===id&&state.me?.id===actor;
+ try{const chat=await api('/groups/'+id);if(!current())return;const stamp=JSON.stringify(chat);
+  if(stamp!==groupFingerprint){const thread=main.querySelector('.group-thread');if(thread&&chat.group.state==='active'){const top=thread.scrollTop,bottom=thread.scrollHeight-top-thread.clientHeight<60;thread.innerHTML=groupThreadMarkup(chat);thread.scrollTop=bottom?thread.scrollHeight:top;groupFingerprint=stamp}else groupRender(chat)}
+  await groupRead(chat);
+ }catch(error){if(current()&&/unavailable|not enabled|paused|sign in/i.test(error.message)){groupReset();await loadView({quiet:true});toast(error.message)}else if(current()&&force)toast(error.message)}finally{groupBusy=false}
+}
+document.addEventListener('input',ev=>{if(ev.target.matches('#dm-group-send-form textarea'))groupDrafts.set(ev.target.closest('form').dataset.id,ev.target.value)});
+async function groupAction(a,b){
+ if(a==='dm-group-create')return groupCreateDialog();
+ if(a==='dm-group-open'){dmStopTyping();dmResetConversation();dmPeerId=null;dmGroupId=b.dataset.id;groupFingerprint='';groupReadKey='';await loadView({quiet:true});return}
+ if(a==='dm-group-back'){groupReset();go('messages');return}
+ if(a==='dm-group-refresh')return groupPoll(true);
+ if(a==='dm-group-leave'){if(!confirm('Close this group for everyone? All ordinary group messages are deleted immediately. Report concerning messages first. This cannot be undone.'))return;await api('/groups/'+b.dataset.id+'/leave','POST',{confirm:true});await groupPoll(true);return}
+ if(a==='dm-group-report'){report('group-message',b.dataset.id);return}
+ if(a==='dm-group-delete-message'){if(!confirm('Delete your message for the entire group? Reported copies may remain for safety review.'))return;await api('/groups/'+dmGroupId+'/delete-message','POST',{id:b.dataset.id,confirm:true});await groupPoll(true)}
+}
+async function groupSubmit(f){
+ const d=new FormData(f);
+ if(f.id==='dm-group-create-form'){
+  const r=await api('/groups','POST',{name:d.get('name'),icon:d.get('icon'),members:d.getAll('member'),reviewed:d.has('reviewed'),privacyReviewed:reviewedSharing(f)});
+  dismiss();dmGroupId=r.id;dmPeerId=null;await loadView({quiet:true});toast('Private group invitations created.');
+ }else if(f.id==='dm-group-accept-form'){
+  await api('/groups/'+f.dataset.id+'/accept','POST',{reviewed:d.has('reviewed'),rosterKey:f.dataset.roster});await groupPoll(true);toast('Group invitation accepted.');
+ }else if(f.id==='dm-group-send-form'){
+  const id=f.dataset.id;await api('/groups/'+id+'/send','POST',{text:d.get('text'),gifId:gifValue(f),privacyReviewed:reviewedSharing(f)});
+  groupDrafts.delete(id);gifDrafts.delete('group:'+id);if(dmGroupId===id&&f.isConnected){f.reset();f.querySelector('textarea').value='';await loadView({quiet:true})}
+ }
+}

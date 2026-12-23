@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import fs from 'node:fs';
+const e=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+const ctx={document:{addEventListener(){}},e,state:{me:{id:'a'}},gifMarkup:x=>'<span>'+e(x)+'</span>'};vm.createContext(ctx);vm.runInContext(fs.readFileSync('web/group-ui.js','utf8'),ctx);
+let markup=ctx.groupInboxMarkup([{id:'g',name:'<script>',state:'active',icon:'heart',rosterSize:3,unread:2}]);assert.match(markup,/&lt;script&gt;/);assert.match(markup,/2 unread/);
+markup=ctx.groupInboxMarkup([{id:'g',name:'Sensitive group name',state:'closed',icon:'heart',rosterSize:3}]);assert.doesNotMatch(markup,/Sensitive/);assert.match(markup,/history deleted/);
+assert.match(ctx.groupRosterMarkup([{id:'a',display_name:'<script>',handle:'test',accepted_at:1},{id:'b',display_name:'Friend',handle:'friend'}]),/Awaiting consent/);
+markup=ctx.groupThreadMarkup({roster:[{id:'b',display_name:'Friend'}],messages:[{id:'one',author:'a',body:'<script>',created:1},{id:'two',author:'b',body:'Hi',created:2,gif_id:'heart'}]});assert.match(markup,/&lt;script&gt;/);assert.match(markup,/dm-group-delete-message" data-id="one"/);assert.match(markup,/dm-group-report" data-id="two"/);assert.doesNotMatch(markup,/dm-group-delete-message" data-id="two"/);
+console.log('Verified group rendering, escaped labels/text, unread and closed privacy, participant consent labels, sender-only delete and participant report.');

@@ -13,7 +13,7 @@ function dmView(d){
  main.innerHTML=head('Messages','A quiet place for one-to-one conversations.','<button class="secondary" data-action="dm-refresh">Refresh</button>')+dmOwnerPanel(d)+'<section class="panel dm-settings"><h2>Your message preferences</h2><p>'+e(dmRules)+'</p>'+
  (!d.available?'<p class="notice-box">Private messaging is currently paused.</p>'+(d.enabled?'<button type="button" class="secondary" data-action="dm-disable">Turn off private messages</button>':''):d.enabled?'<button type="button" class="secondary" data-action="dm-disable">Turn off private messages</button>':'<form id="dm-enable-form"><label class="legal-check"><input type="checkbox" name="reviewed" required> I understand these rules and would like mutual followers to be able to message me.</label><button type="submit" class="primary">Enable messages for my account</button><p class="error-text" role="alert"></p></form>')+
  '<p class="fineprint">Turn off messages at any time. Existing messages remain available in your account export until they expire. Turning them off hides conversations; it does not erase previously saved copies.</p><button class="danger-button" type="button" data-action="dm-erase-all">Delete all my chats</button></section>'+
- (d.available&&d.enabled?'<section class="panel dm-inbox"><h2>Mutual connections</h2><p>Both people must turn on messages. Choose a friend to open your chat.</p>'+'<div id="dm-inbox-list">'+dmInboxRows(d)+'</div>'+'</section>':'');
+ (d.available&&d.enabled?groupInboxPanel(d)+'<section class="panel dm-inbox"><h2>Mutual connections</h2><p>Both people must turn on messages. Choose a friend to open your chat.</p>'+'<div id="dm-inbox-list">'+dmInboxRows(d)+'</div>'+'</section>':'');
 }
 async function dmRead(chat){
  if(document.hidden||state.view!=='messages'||dmPeerId!==chat.peer.id)return;
@@ -23,6 +23,7 @@ async function dmRead(chat){
 async function dmLoad(seq){
  const d=await api('/dm');if(seq!==state.seq)return;
  if(d.available&&d.enabled)void dmStartLive();else dmStopLive();
+ if(dmGroupId){if(!d.available||!d.enabled){groupReset();dmView(d);return}await groupLoad(seq);return}
  if(!dmPeerId){dmView(d);return}
  if(!d.available||!d.enabled||!d.peers.some(p=>p.id===dmPeerId)){dmPeerId=null;dmView(d);toast('This conversation is no longer available.');return}
  const chat=await api('/dm/'+dmPeerId);if(seq!==state.seq)return;
@@ -97,10 +98,11 @@ function dmTypingInput(peer,value){
 }
 document.addEventListener('input',ev=>{if(ev.target.matches('#dm-send-form textarea')){const peer=ev.target.closest('form').dataset.peer;dmDrafts.set(peer,ev.target.value);dmTypingInput(peer,ev.target.value)}});
 async function dmAction(a,b){
- if(a==='dm-open'){dmResetConversation();dmPeerId=b.dataset.id;go('messages',dmPeerId);return}
+ if(a.startsWith('dm-group-'))return groupAction(a,b);
+ if(a==='dm-open'){groupReset();dmResetConversation();dmPeerId=b.dataset.id;go('messages',dmPeerId);return}
  if(a==='dm-back'){dmResetConversation();dmPeerId=null;go('messages');return}
  if(a==='dm-refresh'){await dmPoll(true);return}
- if(a==='dm-disable'){if(!confirm('Turn off messages? Your conversations will be hidden until you enable them again.'))return;await api('/dm/preference','POST',{enabled:false});dmResetConversation();dmDrafts.clear();for(const key of gifDrafts.keys())if(key.startsWith('dm:'))gifDrafts.delete(key);dmPeerId=null;await loadView({quiet:true});return}
+ if(a==='dm-disable'){if(!confirm('Turn off messages? Direct conversations will be hidden, and any fixed-roster groups will permanently close and delete their ordinary messages for everyone. Report concerns first.'))return;await api('/dm/preference','POST',{enabled:false});groupReset();dmResetConversation();dmDrafts.clear();for(const key of gifDrafts.keys())if(key.startsWith('dm:'))gifDrafts.delete(key);dmPeerId=null;await loadView({quiet:true});return}
  if(a==='dm-owner-off'){if(!confirm('Pause private messages for everyone? Existing messages still expire normally.'))return;await api('/dm/owner','POST',{enabled:false});dmResetConversation();dmPeerId=null;await loadView({quiet:true});return}
  if(a==='dm-reply-cancel'){dmReplyTarget=null;dmRenderReplyTarget();return}
  if(a==='dm-reply'){
@@ -133,11 +135,12 @@ async function dmAction(a,b){
  }
  if(a==='dm-report'){report('message',b.dataset.id);return}
  if(a==='dm-delete'){if(!confirm('Delete this message for both people? Reported copies may remain for safety review.'))return;await api('/dm-message/'+b.dataset.id,'DELETE');await loadView({quiet:true});return}
- if(a==='dm-erase-all'){if(!confirm('Delete all of your messages and conversations for both participants? This cannot be undone. Reported copies may remain for safety review.'))return;await api('/dm/erase-all','POST',{confirm:'DELETE'});dmResetConversation();dmDrafts.clear();for(const key of gifDrafts.keys())if(key.startsWith('dm:'))gifDrafts.delete(key);dmPeerId=null;await loadView({quiet:true});return}
+ if(a==='dm-erase-all'){if(!confirm('Delete all direct conversations and close all your groups for everyone? Ordinary messages are deleted and this cannot be undone. Reported copies may remain for safety review.'))return;await api('/dm/erase-all','POST',{confirm:'DELETE'});groupReset();dmResetConversation();dmDrafts.clear();for(const key of gifDrafts.keys())if(key.startsWith('dm:'))gifDrafts.delete(key);dmPeerId=null;await loadView({quiet:true});return}
  if(a==='dm-erase'){if(!confirm('Delete this entire chat for both people? This cannot be undone. Reported copies may remain for review.'))return;await api('/dm/'+b.dataset.id+'/erase','POST',{confirm:'DELETE'});dmResetConversation();dmDrafts.delete(b.dataset.id);gifDrafts.delete('dm:'+b.dataset.id);await loadView({quiet:true});return}
- if(a==='dm-block'){if(!confirm('Block this member? Neither of you will see the other’s conversation or content. Report any concerning message first.'))return;await api('/block/'+b.dataset.id,'POST',{active:true});dmResetConversation();dmDrafts.delete(b.dataset.id);gifDrafts.delete('dm:'+b.dataset.id);dmPeerId=null;go('messages');return}
+ if(a==='dm-block'){if(!confirm('Block this member? Neither of you will see the other’s conversation or content. Shared groups will close and delete ordinary messages for everyone. Report any concerning message first.'))return;await api('/block/'+b.dataset.id,'POST',{active:true});dmResetConversation();dmDrafts.delete(b.dataset.id);gifDrafts.delete('dm:'+b.dataset.id);dmPeerId=null;go('messages');return}
 }
 async function dmSubmit(f){
+ if(f.id.startsWith('dm-group-'))return groupSubmit(f);
  const d=new FormData(f);
  if(f.id==='dm-owner-form'){await api('/dm/owner','POST',{enabled:true,reviewed:d.has('reviewed'),monitor:d.has('monitor'),knownAdults:d.has('knownAdults')});toast('Private messaging has been enabled.');await loadView({quiet:true});}
  else if(f.id==='dm-enable-form'){await api('/dm/preference','POST',{enabled:true,reviewed:d.has('reviewed')});toast('Messages enabled for your account.');await loadView({quiet:true});}
@@ -154,6 +157,7 @@ async function dmSubmit(f){
 }
 
 async function dmPoll(force=false,signal=false){
+ if(dmGroupId)return groupPoll(force,signal);
  if(dmRefreshing||document.hidden||state.view!=='messages'||!state.me||state.termsRequired||state.privacyPaused||state.suspension||state.communityPaused||document.querySelector('#dialog[open],#cookie-dialog[open]'))return;
  const chatThread=main.querySelector('.dm-thread'),inbox=main.querySelector('#dm-inbox-list');
  if(!chatThread&&!inbox){if(force)await loadView({quiet:true});return}
@@ -178,7 +182,7 @@ async function dmPoll(force=false,signal=false){
   }else if(inbox){
    const d=await api('/dm');if(!current()||!inbox.isConnected)return;
    if(!d.available||!d.enabled){dmView(d);return}
-   const fingerprint=JSON.stringify(d.peers);if(fingerprint!==dmInboxFingerprint){inbox.innerHTML=dmInboxRows(d);dmInboxFingerprint=fingerprint;}
+   groupUpdateInbox(d);const fingerprint=JSON.stringify(d.peers);if(fingerprint!==dmInboxFingerprint){inbox.innerHTML=dmInboxRows(d);dmInboxFingerprint=fingerprint;}
   }
  }catch(error){
   if(current()){
@@ -206,6 +210,6 @@ async function dmStartLive(){
   dmLiveStop=stop;
  }catch{}finally{if(generation===dmLiveGeneration)dmLivePending=false}
 }
-function dmLeave(){dmStopTyping();dmStopLive();clearTimeout(dmTypingTimer);dmResetConversation()}
+function dmLeave(){groupReset();dmStopTyping();dmStopLive();clearTimeout(dmTypingTimer);dmResetConversation()}
 setInterval(()=>{if(state.view!=='messages'){if(dmLiveStop||dmLivePending)dmLeave();return}dmPoll();},2500);
 document.addEventListener('visibilitychange',()=>{if(document.hidden){dmStopTyping();dmStopLive();clearTimeout(dmTypingTimer);dmSearchRowsById.clear();dmSearchStamp='';const results=main.querySelector('#dm-search-results');if(results)results.innerHTML=''}else if(state.view==='messages'){dmLastPoll=0;if(main.querySelector('.dm-thread,#dm-inbox-list'))void dmStartLive();dmPoll(false,true)}});

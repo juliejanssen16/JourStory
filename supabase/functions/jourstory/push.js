@@ -44,7 +44,8 @@ async function pushCounts(db,id,terms,t=Date.now()){
  const a=await pushFirst(db,`SELECT count(*) AS n FROM notices n JOIN profiles u ON u.id=n.actor WHERE n.target=? AND n.seen=0 AND member_visible(?,u.id) AND (n.kind<>'edit-review' OR EXISTS(SELECT 1 FROM post_edit_reviews er WHERE er.post=n.post AND er.actor=n.target AND er.expires>?)) AND (n.post IS NULL OR EXISTS(SELECT 1 FROM posts p WHERE p.id=n.post AND p.hidden=0 AND post_visible(?,p.id) AND (n.kind='edit-review' OR post_comment_visible(?,u.id,p.id)) AND (n.comment_id IS NULL OR comment_thread_visible(?,n.comment_id,p.author))))`,id,id,t,id,id,id);
  const f=await pushFirst(db,'SELECT count(*) AS n FROM follow_requests WHERE target=? AND created>? AND member_visible(?,actor)',id,t-30*PUSH_DAY,id);
  const m=await pushDmGate(db)?await pushFirst(db,`SELECT count(*) AS n FROM direct_messages m JOIN profiles p ON p.id=m.author JOIN profiles r ON r.id=m.recipient WHERE m.recipient=? AND NOT m.seen AND m.hidden=0 AND m.expires>? AND p.dm_enabled AND r.dm_enabled AND p.age_confirmed=1 AND p.accepted_version=? AND approved_viewer(?,p.id) AND approved_viewer(p.id,?)`,id,t,terms,id,id):null;
- const activity=Math.min(999,Number(a?.n||0)),messages=Math.min(999,Number(m?.n||0)),connections=Math.min(999,Number(f?.n||0));
+ const groups=await pushDmGate(db)?await pushFirst(db,"SELECT count(*) AS n FROM chat_group_messages m JOIN chat_groups g ON g.id=m.group_id JOIN chat_group_members u ON u.group_id=g.id WHERE u.profile_id=? AND u.accepted_at IS NOT NULL AND m.author<>? AND m.hidden=0 AND m.expires>? AND m.created>u.last_read AND g.opened IS NOT NULL AND group_roster_eligible(g.id) AND (SELECT mode='invite' FROM signup_control WHERE slot=1)",id,id,t):null;
+ const activity=Math.min(999,Number(a?.n||0)),messages=Math.min(999,Number(m?.n||0)+Number(groups?.n||0)),connections=Math.min(999,Number(f?.n||0));
  return {activity,messages,connections,total:Math.min(999,activity+messages+connections)};
 }
 export async function pushExport(env,profile){
@@ -111,6 +112,10 @@ async function pushEventVisible(db,event,terms,t){
  if(source==='test')return target===actor;
  if(source==='follow')return !!await pushFirst(db,'SELECT 1 FROM follow_requests WHERE actor=? AND target=?',actor,target);
  if(source==='notice')return !!await pushFirst(db,`SELECT 1 FROM notices n WHERE n.id=? AND n.target=? AND n.actor=? AND n.seen=0 AND (n.kind<>'edit-review' OR EXISTS(SELECT 1 FROM post_edit_reviews er WHERE er.post=n.post AND er.actor=n.target AND er.expires>?)) AND (n.post IS NULL OR EXISTS(SELECT 1 FROM posts p WHERE p.id=n.post AND p.hidden=0 AND post_visible(?,p.id) AND (n.kind='edit-review' OR post_comment_visible(?,n.actor,p.id)) AND (n.comment_id IS NULL OR comment_thread_visible(?,n.comment_id,p.author)) AND (n.kind<>'like' OR EXISTS(SELECT 1 FROM likes l WHERE l.post=p.id AND l.actor=n.actor)) AND (n.kind<>'comment-reaction' OR EXISTS(SELECT 1 FROM comment_reactions c WHERE c.comment=n.comment_id AND c.actor=n.actor))))`,ref,target,actor,t,target,target,target);
+ if(source==='group-message'){
+  if(!await pushDmGate(db))return false;
+  return !!await pushFirst(db,"SELECT 1 FROM chat_group_messages m JOIN chat_groups g ON g.id=m.group_id JOIN chat_group_members u ON u.group_id=g.id WHERE m.id=? AND m.author=? AND m.hidden=0 AND m.expires>? AND g.opened IS NOT NULL AND g.closed_at IS NULL AND u.profile_id=? AND u.accepted_at IS NOT NULL AND m.created>u.last_read AND group_roster_eligible(g.id) AND (SELECT mode='invite' FROM signup_control WHERE slot=1)",ref,actor,t,target);
+ }
  if(source==='message'||source==='dm-reaction'){
   if(!await pushDmGate(db)||!await pushFirst(db,`SELECT 1 FROM profiles p JOIN profiles a ON a.id=? WHERE p.id=? AND p.dm_enabled AND a.dm_enabled AND approved_viewer(?,?) AND approved_viewer(?,?)`,actor,target,target,actor,actor,target))return false;
   if(source==='message')return !!await pushFirst(db,'SELECT 1 FROM direct_messages WHERE id=? AND author=? AND recipient=? AND NOT seen AND hidden=0 AND expires>?',ref,actor,target,t);
@@ -131,7 +136,7 @@ export async function pushClaim(env,terms,testDevice=null){
   const devices=await pushRows(db,`SELECT id,profile_id,subscription_cipher FROM push_devices WHERE profile_id=? AND (expires IS NULL OR expires>?) AND consent_at<=? AND consent_version IN (?,?) AND ?=ANY(categories) AND (?<>'test' OR id=?) AND last_sent<=? AND (day_start<=? OR day_count<120) FOR UPDATE SKIP LOCKED`,event.target,t,event.created,PUSH_CONSENT_LEGACY,PUSH_CONSENT,event.category,event.source,event.ref,t-10000,t-PUSH_DAY);
   if(!devices.length)continue;
   const counts=await pushCounts(db,event.target,terms,t);
-  const route=event.source==='message'||event.source==='dm-reaction'?'messages':event.source==='follow'?'connections':'activity';
+  const route=['message','dm-reaction','group-message'].includes(event.source)?'messages':event.source==='follow'?'connections':'activity';
   for(const device of devices){
    try{
     const subscription=await pushDecrypt(env,device.id,device.subscription_cipher);

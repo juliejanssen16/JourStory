@@ -101,7 +101,7 @@ Deno.serve(async(request:Request)=>{
    if(!delivery.ok)return out(origin,502,{error:"Notification test failed: "+(delivery.status?"provider HTTP "+delivery.status:"delivery connection")+" ("+(delivery.reason||"unknown reason")+")."});
    return out(origin,200,{queued:true,providerAccepted:true,providerStatus:delivery.status});
   }
-  if(result.ok&&request.method==="POST"&&/^\/api\/(?:post\/|comment\/|dm\/[a-f0-9-]{36}$|dm-message\/|follow\/|connection\/|maintenance-job$)/.test(path)&&pushReady(pushEnv)){
+  if(result.ok&&request.method==="POST"&&/^\/api\/(?:post\/|comment\/|dm\/[a-f0-9-]{36}$|dm-message\/|groups\/|follow\/|connection\/|maintenance-job$)/.test(path)&&pushReady(pushEnv)){
    const pending=flushPush();const runtime=(globalThis as any).EdgeRuntime;if(runtime?.waitUntil)runtime.waitUntil(pending);else await pending;
   }
   // Private HTTP invalidations after commit; the same authenticated API owns all message data.

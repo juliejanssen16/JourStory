@@ -1,0 +1,16 @@
+import vm from 'node:vm';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const listeners={},context={document:{querySelector(){return{}},addEventListener:(k,fn)=>listeners[k]=fn},window:{}};
+vm.createContext(context);vm.runInContext(fs.readFileSync('web/client.js','utf8').replace(/\ninit\(\);\s*$/,''),context);
+const s={id:'revision',body:'<script> & note',emoji:'🌸',expires:null};
+const own=context.statusBubbleMarkup(s,true);assert.match(own,/&lt;script&gt; &amp; note/);assert.match(own,/Edit status/);assert.ok(!own.includes('Report status'));
+const follower=context.statusBubbleMarkup(s,false);assert.match(follower,/Report status/);assert.ok(!follower.includes('Edit status'));
+assert.equal(context.statusBubbleMarkup({...s,expires:Date.now()-5},false),'');assert.match(context.statusBubbleMarkup(null,true),/Set a little status/);
+context.restoreComments=()=>{};vm.runInContext("state.me={id:'owner',display_name:'Owner'}",context);
+const p={id:'friend',handle:'friend',display_name:'Friend',gradient:[],followers:2,following_count:1};
+context.personView({profile:p,posts:[],statusBubble:s});assert.match(vm.runInContext('main.innerHTML',context),/Little status/);
+context.personView({profile:{...p,private:true,discoverable:true},posts:[],statusBubble:s});assert.ok(!vm.runInContext('main.innerHTML',context).includes('Little status'));
+let dialog;context.api=async()=>({status:s});context.dialog=(title,body)=>dialog=body;
+await context.statusEditor();assert.match(dialog,/maxlength="80"/);assert.match(dialog,/shareWithFollowers/);assert.match(dialog,/Until I remove it/);assert.match(dialog,/After 24 hours/);assert.match(dialog,/Remove status/);
+console.log('Verified escaped status text, owner editing, follower report control, expiry, private-profile exclusion and expiry choices.');
