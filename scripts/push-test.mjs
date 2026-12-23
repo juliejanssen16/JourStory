@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import webpush from 'web-push';
 import {handler} from '../supabase/functions/jourstory/core.js';
-import {pushEndpoint,pushClaim,pushCleanup} from '../supabase/functions/jourstory/push.js';
+import {pushEndpoint,pushClaim,pushCleanup,pushSendOne} from '../supabase/functions/jourstory/push.js';
 import {makeEnv} from './postgres-test-env.mjs';
 const env=await makeEnv(),version='2026-12-22-safety-5',terms={version,ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,privacyReviewed:true};
 async function req(path,actor=null,method='GET',data){const r=await handler(new Request('https://jourstory.test'+path,{method,headers:method==='GET'?{}:{'content-type':'application/json','x-jourstory':'1','origin':'https://jourstory.test'},body:method==='GET'?undefined:JSON.stringify(data||{})}),env,actor?{id:actor,email:actor==='a'?'owner@example.test':actor+'@example.test',emailConfirmed:true}:null);return {status:r.status,d:await r.json()}}
@@ -29,7 +29,11 @@ const cipher=(await env.pg.query('SELECT subscription_cipher FROM push_devices W
 assert.equal((await ok('/api/push/status','b')).devices[0].id,bDevice.id);
 await ok('/api/push/withdraw','b','POST',{id:aDevice.id});assert.equal((await ok('/api/push/status','a')).devices.length,1);
 assert.equal((await req('/api/push/test','b','POST',{id:aDevice.id})).status,404);
-await ok('/api/push/test','a','POST',{id:aDevice.id});const trial=await pushClaim(env,version);assert.equal(trial.length,1);assert.equal(trial[0].id,aDevice.id);assert.equal(trial[0].payload.test,true);
+await ok('/api/push/test','a','POST',{id:aDevice.id});assert.equal((await pushClaim(env,version)).length,0,'ordinary dispatcher cannot consume a self-test');const trial=await pushClaim(env,version,aDevice.id);assert.equal(trial.length,1);assert.equal(trial[0].id,aDevice.id);assert.equal(trial[0].payload.test,true);
+const transport=await pushSendOne(trial[0],env,(...args)=>webpush.generateRequestDetails(...args),async(url,request)=>{assert.equal(url,aSub.endpoint);assert.equal(request.headers.get('content-length'),null);assert.equal(request.redirect,'error');assert.ok(request.body instanceof Uint8Array);return new Response(null,{status:201})});
+assert.equal(transport.ok,true);assert.equal(transport.status,201);
+const rejected=await pushSendOne(trial[0],env,(...args)=>webpush.generateRequestDetails(...args),async()=>Response.json({reason:'BadJwtToken',private:'do not surface'},{status:403}));assert.deepEqual(rejected,{ok:false,status:403,reason:'BadJwtToken',retryAfter:null});
+const connection=await pushSendOne(trial[0],env,()=>{throw new Error('private data')},async()=>{throw Error('must not fetch')});assert.equal(connection.reason,'EncryptionFailed');
 assert.equal((await req('/api/push/test','a','POST',{id:aDevice.id})).status,429);
 await env.pg.query('UPDATE push_devices SET last_sent=0');
 const exp=await ok('/api/export','a');assert.equal(exp.pushDevices.length,1);assert.ok(!JSON.stringify(exp.pushDevices).includes('cipher'));

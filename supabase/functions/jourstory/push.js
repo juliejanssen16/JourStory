@@ -75,8 +75,9 @@ export async function pushRoute(request,env,profile,terms){
   if(!device)return pushError('Enable this device first.',404);
   if(device.last_test>t-60000||device.last_sent>t-10000||(device.day_start>t-PUSH_DAY&&device.day_count>=120))return pushError('Please wait a minute before testing again.',429);
   await pushRun(db,'UPDATE push_devices SET last_test=? WHERE id=?',t,device.id);
-  await pushRun(db,'INSERT INTO push_events(target,actor,category,source,ref,created) VALUES(?,?,?,?,?,?) ON CONFLICT(target,category) DO NOTHING',id,id,device.categories[0],'test',device.id,t);
-  return pushJson({queued:true});
+  const queued=await pushRun(db,'INSERT INTO push_events(target,actor,category,source,ref,created) VALUES(?,?,?,?,?,?) ON CONFLICT(target,category) DO NOTHING',id,id,device.categories[0],'test',device.id,t);
+  if(!queued.meta?.changes)return pushError('Another notification is pending. Please wait a minute and try again.',429);
+  return pushJson({queued:true,testDevice:device.id});
  }
  if(path==='/api/push/subscribe'&&method==='POST'){
   let d;try{d=await request.json()}catch{return pushError('Invalid request.')}
@@ -116,10 +117,10 @@ async function pushEventVisible(db,event,terms,t){
 // Claim inside a short transaction. Consume events at most once, even across function
 // workers. No retries on provider failure: unread items remain visible in JourStory.
 // The queue is a best-effort wake signal, not a second message store.
-export async function pushClaim(env,terms){
+export async function pushClaim(env,terms,testDevice=null){
  const db=env.DB,t=Date.now();
  if(!pushReady(env)||!await pushGate(db,env))return [];
- const events=await pushRows(db,`DELETE FROM push_events WHERE (target,category) IN (SELECT target,category FROM push_events ORDER BY created LIMIT 20 FOR UPDATE SKIP LOCKED) RETURNING *`);
+ const events=testDevice?await pushRows(db,`DELETE FROM push_events WHERE source='test' AND ref=? RETURNING *`,testDevice):await pushRows(db,`DELETE FROM push_events WHERE (target,category) IN (SELECT target,category FROM push_events WHERE source<>'test' ORDER BY created LIMIT 20 FOR UPDATE SKIP LOCKED) RETURNING *`);
  const out=[];
  for(const event of events){
   if(event.created<t-120000||!await pushEventVisible(db,event,terms,t))continue;
@@ -137,4 +138,23 @@ export async function pushClaim(env,terms){
   }
  }
  return out;
+}
+
+// Transport response is deliberately limited to status and known error codes.
+export async function pushSendOne(item,env,generate,fetcher=fetch){
+ let details;
+ try{details=generate(item.subscription,JSON.stringify(item.payload),{
+  vapidDetails:{subject:'mailto:jourhelp@icloud.com',publicKey:env.PUSH_PUBLIC_KEY,privateKey:env.PUSH_PRIVATE_KEY},TTL:60,urgency:'normal',contentEncoding:'aes128gcm',topic:'jourstory'
+ })}catch{return {ok:false,status:0,reason:'EncryptionFailed'}}
+ try{
+  if(!pushEndpoint(details.endpoint)||details.endpoint!==item.subscription.endpoint)return {ok:false,status:0,reason:'InvalidEndpoint'};
+  const headers=new Headers(details.headers);
+  // Let fetch calculate the Content-Length rather than forcing Node's header in Deno.
+  headers.delete('content-length');
+  const response=await fetcher(details.endpoint,{method:'POST',headers,body:new Uint8Array(details.body),redirect:'error',signal:AbortSignal.timeout(6000)});
+  let reason=null;
+  if(!response.ok){try{const d=await response.json();const allowed=['BadJwtToken','BadVapidToken','BadAuthorizationHeader','InvalidToken','BadWebPushRequest','BadMessageId','BadPayload','PayloadTooLarge','Unregistered','TooManyRequests','ExpiredToken','Forbidden','MissingTopic','BadTopic','TopicDisallowed','BadTtl','BadUrgency','BadContentEncoding','BadCryptoKey','BadEncryption'];if(allowed.includes(d?.reason))reason=d.reason}catch{}}
+  const seconds=Number(response.headers.get('retry-after'));
+  return {ok:response.ok,status:response.status,reason,retryAfter:Number.isFinite(seconds)&&seconds>0?Math.ceil(seconds):null};
+ }catch(error){return {ok:false,status:0,reason:error?.name==='TimeoutError'||error?.name==='AbortError'?'ProviderTimeout':'ProviderConnectionFailed'}}
 }

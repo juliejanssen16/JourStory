@@ -1,7 +1,7 @@
 import postgres from "npm:postgres@3.4.8";
 import { createClient } from "npm:@supabase/supabase-js@2.121.0";
 import webpush from "npm:web-push@3.6.7";
-import { pushClaim, pushReady } from "./push.js";
+import { pushClaim, pushReady, pushSendOne } from "./push.js";
 import { handler } from "./core.js";
 import { pgAdapter } from "./db-adapter.js";
 import { storageAdapter } from "./storage-adapter.js";
@@ -15,26 +15,24 @@ const service = createClient(url, key, {auth:{persistSession:false,autoRefreshTo
 const sql = postgres(connection, { max: 1, prepare: false, idle_timeout: 20, connect_timeout: 10,
   types: { bigint: { to: 20, from: [20], serialize: String, parse: Number } } });
 const pushEnv = {PUSH_READY:cfg("JOURSTORY_PUSH_READY"),PUSH_PUBLIC_KEY:cfg("JOURSTORY_PUSH_PUBLIC_KEY"),PUSH_PRIVATE_KEY:cfg("JOURSTORY_PUSH_PRIVATE_KEY"),PUSH_STORAGE_KEY:cfg("JOURSTORY_PUSH_STORAGE_KEY")};
-async function flushPush(){
- if(!pushReady(pushEnv))return;
+async function flushPush(testDevice:string|null=null){
+ if(!pushReady(pushEnv))return [];
  try {
   const claimed=await sql.begin(async(tx)=>{
    await tx.unsafe("SET LOCAL search_path TO jourstory, public");
-   return pushClaim({...pushEnv,DB:pgAdapter(tx)},'2026-12-22-safety-5');
+   return pushClaim({...pushEnv,DB:pgAdapter(tx)},'2026-12-22-safety-5',testDevice);
   });
-  // Request details from the vetted Web Push library, but use fetch with redirect
-  // rejection and a tight timeout. Never send or log provider endpoint credentials.
-  await Promise.all(claimed.map(async item=>{
+  return await Promise.all(claimed.map(async item=>{
+   const outcome=await pushSendOne(item,pushEnv,(...args:any[])=>webpush.generateRequestDetails(...args));
    try{
-    const details=webpush.generateRequestDetails(item.subscription,JSON.stringify(item.payload),{
-     vapidDetails:{subject:"mailto:jourhelp@icloud.com",publicKey:pushEnv.PUSH_PUBLIC_KEY,privateKey:pushEnv.PUSH_PRIVATE_KEY},TTL:60,urgency:"normal",contentEncoding:"aes128gcm",topic:"jourstory"
-    });
-    const response=await fetch(details.endpoint,{method:"POST",headers:details.headers,body:details.body,redirect:"error",signal:AbortSignal.timeout(3500)});
-    if(response.status===404||response.status===410)await sql`DELETE FROM jourstory.push_devices WHERE id=${item.id} AND profile_id=${item.profileId}`;
-    else if(response.status===429){const retry=Number(response.headers.get("retry-after"));const until=Date.now()+(Number.isFinite(retry)&&retry>0?Math.ceil(retry)*1000:3600000);await sql`UPDATE jourstory.push_devices SET last_sent=GREATEST(last_sent,${until}) WHERE id=${item.id} AND profile_id=${item.profileId}`;}
-   }catch{/* Best effort; no retries or sensitive logging. */}
+    if(outcome.status===404||outcome.status===410)await sql`DELETE FROM jourstory.push_devices WHERE id=${item.id} AND profile_id=${item.profileId}`;
+    else if(outcome.status===429){const until=Date.now()+(outcome.retryAfter||3600)*1000;await sql`UPDATE jourstory.push_devices SET last_sent=GREATEST(last_sent,${until}) WHERE id=${item.id} AND profile_id=${item.profileId}`;}
+   }catch{/* Cleanup failure cannot break the social action. */}
+   // Only numeric provider status and fixed enums; never endpoint, identifier, or user content.
+   if(item.payload.test||!outcome.ok)console.info("JourStory push delivery",item.payload.test?"test":"event",outcome.status,outcome.reason||"none");
+   return outcome;
   }));
- }catch{/* Notification delivery cannot break the actual social action. */}
+ }catch{console.info("JourStory push dispatch failed");return [];}
 }
 const origins = (cfg("JOURSTORY_ALLOWED_ORIGINS") || "https://jourstory.nl,https://www.jourstory.nl").split(",").map(s=>s.trim()).filter(Boolean);
 const common = {"cache-control":"private, no-store","x-content-type-options":"nosniff","referrer-policy":"no-referrer","x-robots-tag":"noindex, nofollow"};
@@ -95,7 +93,15 @@ Deno.serve(async(request:Request)=>{
    const env={...pushEnv,SPOTIFY_READY:cfg("JOURSTORY_SPOTIFY_READY"),SPOTIFY_CLIENT_ID:cfg("JOURSTORY_SPOTIFY_CLIENT_ID"),SPOTIFY_TOKEN_KEY:cfg("JOURSTORY_SPOTIFY_TOKEN_KEY"),SPOTIFY_PILOT_IDS:cfg("JOURSTORY_SPOTIFY_PILOT_IDS"),DB:db,BUCKET:storageAdapter(service,db),LEGAL:legal,OWNER_EMAIL:cfg("JOURSTORY_OWNER_EMAIL"),ALLOWED_ORIGINS:origins,JOURSTORY_OPEN_REGISTRATION:(isInstantMode||(isInviteMode&&hasInvite))?"1":"0",JOURSTORY_PILOT_AVAILABLE:pilotAvailable,JOURSTORY_INSTANT_AVAILABLE:instantAvailable,JOURSTORY_COMMUNITY_PAUSED:!!g?.community_paused||monitorExpired,JOURSTORY_VISITOR_NOTICES:cfg("JOURSTORY_VISITOR_NOTICES"),CRON_AUTHORIZED:cron,DM_SIGNAL:(account:string)=>{if(/^[a-f0-9-]{36}$/.test(account))dmTopics.add("jourstory-inbox:"+account)}};
    return await handler(req,env,identity);
   });
-  if(result.ok&&request.method==="POST"&&/^\/api\/(?:post\/|comment\/|dm\/[a-f0-9-]{36}$|dm-message\/|follow\/|connection\/|push\/test$|maintenance-job$)/.test(path)&&pushReady(pushEnv)){
+  if(result.ok&&request.method==="POST"&&path==="/api/push/test"&&pushReady(pushEnv)){
+   const d=await result.clone().json();
+   const outcomes=typeof d.testDevice==="string"?await flushPush(d.testDevice):[];
+   const delivery=outcomes[0];
+   if(!delivery)return out(origin,503,{error:"The test did not reach your notification provider. Please wait a minute and try again."});
+   if(!delivery.ok)return out(origin,502,{error:"Notification test failed: "+(delivery.status?"provider HTTP "+delivery.status:"delivery connection")+" ("+(delivery.reason||"unknown reason")+")."});
+   return out(origin,200,{queued:true,providerAccepted:true,providerStatus:delivery.status});
+  }
+  if(result.ok&&request.method==="POST"&&/^\/api\/(?:post\/|comment\/|dm\/[a-f0-9-]{36}$|dm-message\/|follow\/|connection\/|maintenance-job$)/.test(path)&&pushReady(pushEnv)){
    const pending=flushPush();const runtime=(globalThis as any).EdgeRuntime;if(runtime?.waitUntil)runtime.waitUntil(pending);else await pending;
   }
   // Private HTTP invalidations after commit; the same authenticated API owns all message data.
