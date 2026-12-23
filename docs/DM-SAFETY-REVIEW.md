@@ -1,5 +1,7 @@
 # JourStory mutual-follower messaging addendum
 
+**Limited later amendment (23 December):** [Message replies, private pins, search and edits](DM-UPGRADES.md). The invitation-only known-adult beta now has a maximum of 100 accounts subject to daily safety review. This amendment does not change ordinary message visibility or expiry.
+
 **Limited later amendment (23 December):** [Original GIF sticker review](GIF-STICKER-REVIEW.md). DMs may contain an allowlisted first-party sticker ID; all arbitrary uploaded media and external links remain excluded. No new message recipients, access, retention or upload permissions.
 
 **Later limited amendment:** see [Discovery and pilot expansion](DISCOVERY-AND-PILOT-EXPANSION.md) for the optional Discover feature and reviewed invitation-only 50-account tier. This original review remains unchanged in scope otherwise.

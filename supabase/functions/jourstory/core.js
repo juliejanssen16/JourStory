@@ -40,6 +40,33 @@ async function discoveryOpen(db){
  const c=await first(db,'SELECT mode,instant_operated,community_paused FROM signup_control WHERE slot=1');
  return !!c&&!c.instant_operated&&!c.community_paused&&c.mode!=='public';
 }
+// Circle lists are visible only to their owner. An explicit client preview of
+// the exact eligible recipients must still match when sharing.
+async function circleLock(db,owner){await first(db,"SELECT pg_advisory_xact_lock(hashtextextended('jourcircles:'||?,0))",owner);}
+async function eligibleFollowers(db,id){
+ return rows(db,'SELECT p.id,p.handle FROM following f JOIN profiles p ON p.id=f.actor WHERE f.target=? AND member_visible(?,p.id) AND p.age_confirmed=1 AND p.accepted_version=? ORDER BY p.handle',id,id,TERMS_VERSION);
+}
+async function ownCircles(db,id,{includeUnavailable=false}={}){
+ const circles=await rows(db,'SELECT id,name,created,updated FROM circles WHERE owner=? ORDER BY lower(name),id',id);
+ const members=await rows(db,'SELECT m.circle,p.id'+(includeUnavailable?'':',p.handle')+' FROM circle_members m JOIN profiles p ON p.id=m.recipient WHERE m.owner=?'+(includeUnavailable?'':' AND member_visible(?,p.id) AND p.age_confirmed=1 AND p.accepted_version=?')+(includeUnavailable?' ORDER BY p.id':' ORDER BY p.handle'),...(includeUnavailable?[id]:[id,id,TERMS_VERSION]));
+ return circles.map(c=>({...c,members:members.filter(m=>m.circle===c.id).map(({id,handle})=>includeUnavailable?{id}:{id,handle})}));
+}
+const validRecipients=(recipients,id)=>Array.isArray(recipients)&&recipients.length<=99&&recipients.every(x=>validId(x)&&x!==id)&&new Set(recipients).size===recipients.length;
+async function reviewRecipients(db,id,recipients){
+ for(const recipient of [...recipients].sort()){
+  await lockPair(db,id,recipient);
+  if(!await first(db,'SELECT 1 WHERE approved_viewer(?,?) AND member_visible(?,?) AND EXISTS(SELECT 1 FROM profiles p WHERE p.id=? AND p.age_confirmed=1 AND p.accepted_version=?)',recipient,id,id,recipient,recipient,TERMS_VERSION))return false;
+ }
+ return true;
+}
+async function validateCircleShare(db,id,circleId,recipients){
+ if(!validId(circleId))return false;
+ await circleLock(db,id);
+ const circle=(await ownCircles(db,id)).find(c=>c.id===circleId);
+ if(!circle||!circle.members.length||circle.members.length!==recipients.length)return false;
+ const ids=new Set(circle.members.map(m=>m.id));
+ return recipients.every(r=>ids.has(r));
+}
 async function discoverableTo(db,viewer,target){
  return !!await first(db,'SELECT 1 WHERE member_visible(?,?) AND EXISTS(SELECT 1 FROM profiles WHERE id=? AND discoverable AND age_confirmed=1 AND accepted_version=?)',viewer,target,target,TERMS_VERSION)&&await discoveryOpen(db);
 }
@@ -138,6 +165,30 @@ async function dmReactionRows(db,viewer,messages){
  WHERE r.message IN (${messages.map(()=>'?').join(',')}) AND (m.author=? OR m.recipient=?)
  AND (r.actor=m.author OR r.actor=m.recipient) AND m.hidden=0 AND m.expires>? GROUP BY r.message,r.emoji`,viewer,...messages,viewer,viewer,now());
 }
+const dmPairWhere=`((m.author=? AND m.recipient=?) OR (m.author=? AND m.recipient=?)) AND m.hidden=0 AND m.expires>?`;
+async function dmConversationStamp(db,id,peer){
+ const info=await first(db,`SELECT count(*) AS n,max(m.created) AS created,max(m.edited_at) AS edited FROM direct_messages m WHERE ${dmPairWhere}`,id,peer,peer,id,now());return [info.n,info.created||0,info.edited||0].join(':');
+}
+async function dmConversationRows(db,id,peer,mode='chat',query=''){
+ const t=now();
+ const extra=mode==='pins'?'AND p.message IS NOT NULL':mode==='search'?"AND strpos(lower(m.body),lower(?))>0":'';
+ const list=await rows(db,`SELECT m.id,m.author,m.body,m.gif_id,m.created,m.expires,m.seen,m.revision,m.edited_at,m.is_reply,
+  (p.message IS NOT NULL) AS pinned,
+  q.id AS quoted_id,q.author AS quoted_author,
+  CASE WHEN q.revision=m.reply_revision THEN left(q.body,220) ELSE NULL END AS quoted_body,
+  CASE WHEN q.revision=m.reply_revision THEN q.gif_id ELSE NULL END AS quoted_gif,
+  (q.id IS NOT NULL AND q.revision<>m.reply_revision) AS quoted_changed
+  FROM direct_messages m
+  LEFT JOIN direct_messages q ON q.id=m.reply_to AND q.hidden=0 AND q.expires>?
+   AND ((q.author=m.author AND q.recipient=m.recipient) OR (q.author=m.recipient AND q.recipient=m.author))
+  LEFT JOIN dm_private_pins p ON p.actor=? AND p.message=m.id
+  WHERE ${dmPairWhere} ${extra}
+  ORDER BY ${mode==='pins'?'p.created DESC,':'m.created DESC,'}m.id DESC LIMIT ${mode==='pins'?20:mode==='search'?51:100}`,t,id,id,peer,peer,id,t,...(mode==='search'?[query]:[]));
+ const more=mode==='search'&&list.length>50;if(more)list.pop();
+ const reactions=mode==='chat'?await dmReactionRows(db,id,list.map(m=>m.id)):[];
+ const messages=list.map(m=>{const {is_reply,quoted_id,quoted_author,quoted_body,quoted_gif,quoted_changed,...data}=m;return {...data,reply:is_reply?quoted_id?{id:quoted_id,author:quoted_author,body:quoted_body,gif_id:quoted_gif,changed:!!quoted_changed}:{unavailable:true}:null,reactions:reactionList(reactions.filter(r=>r.message===m.id))}});
+ return {messages:mode==='chat'?messages.reverse():messages,more};
+}
 async function notice(db,target,actor,kind,post=null,comment=null){
  if(actor===target)return;
  // At most one notice per matching interaction, so re-liking cannot flood a notification list.
@@ -191,7 +242,7 @@ function imageBytes(data){
  return {bytes,mime:'image/'+m[1]};
 }
 async function visibleStory(db,actor,storyId){
- return first(db,`SELECT s.* FROM stories s WHERE s.id=? AND s.hidden=0 AND s.expires>? AND approved_viewer(?,s.author)`,storyId,now(),actor);
+ return first(db,`SELECT s.* FROM stories s WHERE s.id=? AND s.hidden=0 AND s.expires>? AND story_visible(?,s.id)`,storyId,now(),actor);
 }
 async function isReferenced(db,key){
  return !!await first(db,'SELECT 1 AS yes FROM profiles WHERE avatar_key=? OR banner_key=? UNION ALL SELECT 1 FROM posts WHERE image_key=? UNION ALL SELECT 1 FROM stories WHERE image_key=? LIMIT 1',key,key,key,key);
@@ -349,8 +400,8 @@ export async function handler(request,env,identity=null){
  if(path==='/api/export'&&method==='GET'){
   const profile={...publicProfile(me),accepted_version:me.accepted_version,accepted_at:me.accepted_at,age_confirmed:!!me.age_confirmed,privacy_paused_at:me.privacy_paused_at||null,avatar:me.avatar_key?'/media/export/avatar/'+id:null,banner:me.banner_key?'/media/export/banner/'+id:null,dm_enabled:!!me.dm_enabled};
   const posts=await rows(db,'SELECT p.id,p.body,p.alt,p.created,p.hidden,p.audience,p.gif_id,p.revision,p.edited_at,(p.image_key IS NOT NULL) AS has_image,ARRAY(SELECT m.recipient FROM post_audience_members m WHERE m.post=p.id ORDER BY m.recipient) AS selected_recipients FROM posts p WHERE p.author=?',id);
-  const stories=await rows(db,'SELECT id,body,alt,created,expires,hidden,(image_key IS NOT NULL) AS has_image FROM stories WHERE author=? AND expires>?',id,now());
-  return json({exported:new Date().toISOString(),account:{email:identity.email,auth_id:identity.id,emailVerified:identity.emailConfirmed},profile,postEdits:await postEditExport(env,me),pushDevices:await pushExport(env,me),spotify:await spotifyExport(env,me),relationship:await ownRelationship(db,id),viewReceiptConsent:receiptEnabled(me)?{version:me.receipt_consent_version,at:me.receipt_consent_at}:null,viewedPosts:await rows(db,'SELECT post,viewed_at FROM post_view_receipts WHERE viewer=? AND viewed_at>?',id,now()-30*DAY),viewedStories:await rows(db,'SELECT r.story,r.viewed_at FROM story_view_receipts r JOIN stories s ON s.id=r.story WHERE r.viewer=? AND s.expires>?',id,now()),posts:posts.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/post/'+p.id:null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,parent_id,reply_depth,body,gif_id,created,hidden,edit_state FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),commentReactions:await rows(db,'SELECT comment,emoji,created FROM comment_reactions WHERE actor=?',id),directMessages:await rows(db,'SELECT id,author,recipient,body,gif_id,created,expires,seen FROM direct_messages WHERE (author=? OR recipient=?) AND expires>? AND (hidden=0 OR author=?)',id,id,now(),id),directMessageReactions:await rows(db,'SELECT r.message,r.emoji,r.created FROM dm_reactions r JOIN direct_messages m ON m.id=r.message WHERE r.actor=? AND m.expires>?',id,now()),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),followers:await rows(db,'SELECT actor,created FROM following WHERE target=?',id),followRequests:await rows(db,'SELECT actor,target,created FROM follow_requests WHERE actor=? OR target=?',id,id),connectionCode:await first(db,'SELECT created,expires FROM connection_codes WHERE target=? AND expires>?',id,now()),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,kind,name,email,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account and are restricted to your own media. Expired and hidden media are not available through these links; use the privacy contact if you need other retained information.'});
+  const stories=await rows(db,'SELECT s.id,s.body,s.alt,s.created,s.expires,s.hidden,s.audience,(s.image_key IS NOT NULL) AS has_image,ARRAY(SELECT m.recipient FROM story_audience_members m WHERE m.story=s.id ORDER BY m.recipient) AS selected_recipients FROM stories s WHERE s.author=? AND s.expires>?',id,now());
+  return json({exported:new Date().toISOString(),account:{email:identity.email,auth_id:identity.id,emailVerified:identity.emailConfirmed},profile,circles:await ownCircles(db,id,{includeUnavailable:true}),postEdits:await postEditExport(env,me),pushDevices:await pushExport(env,me),spotify:await spotifyExport(env,me),relationship:await ownRelationship(db,id),viewReceiptConsent:receiptEnabled(me)?{version:me.receipt_consent_version,at:me.receipt_consent_at}:null,viewedPosts:await rows(db,'SELECT post,viewed_at FROM post_view_receipts WHERE viewer=? AND viewed_at>?',id,now()-30*DAY),viewedStories:await rows(db,'SELECT r.story,r.viewed_at FROM story_view_receipts r JOIN stories s ON s.id=r.story WHERE r.viewer=? AND s.expires>?',id,now()),posts:posts.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/post/'+p.id:null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,parent_id,reply_depth,body,gif_id,created,hidden,edit_state FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),commentReactions:await rows(db,'SELECT comment,emoji,created FROM comment_reactions WHERE actor=?',id),directMessages:await rows(db,'SELECT id,author,recipient,body,gif_id,created,expires,seen,revision,edited_at,is_reply,reply_to,reply_revision FROM direct_messages WHERE (author=? OR recipient=?) AND expires>? AND (hidden=0 OR author=?)',id,id,now(),id),directMessagePins:await rows(db,'SELECT p.message,p.created FROM dm_private_pins p JOIN direct_messages m ON m.id=p.message WHERE p.actor=? AND m.expires>? AND m.hidden=0',id,now()),directMessageReactions:await rows(db,'SELECT r.message,r.emoji,r.created FROM dm_reactions r JOIN direct_messages m ON m.id=r.message WHERE r.actor=? AND m.expires>?',id,now()),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),followers:await rows(db,'SELECT actor,created FROM following WHERE target=?',id),followRequests:await rows(db,'SELECT actor,target,created FROM follow_requests WHERE actor=? OR target=?',id,id),connectionCode:await first(db,'SELECT created,expires FROM connection_codes WHERE target=? AND expires>?',id,now()),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,kind,name,email,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account and are restricted to your own media. Expired and hidden media are not available through these links; use the privacy contact if you need other retained information.'});
  }
  if(path.startsWith('/media/export/')&&method==='GET'){const m=path.match(/^\/media\/export\/(avatar|banner|post|story)\/([a-f0-9-]{36})$/);if(!m||!env.BUCKET)return err('Not found.',404);let key;if(m[1]==='avatar'&&m[2]===id)key=me.avatar_key;else if(m[1]==='banner'&&m[2]===id)key=me.banner_key;else if(m[1]==='post')key=(await first(db,'SELECT image_key FROM posts WHERE id=? AND author=? AND hidden=0',m[2],id))?.image_key;else if(m[1]==='story')key=(await first(db,'SELECT image_key FROM stories WHERE id=? AND author=? AND hidden=0 AND expires>?',m[2],id,now()))?.image_key;if(!key)return err('Not found.',404);const o=await env.BUCKET.get(key);if(!o)return err('Not found.',404);return new Response(o.body,{headers:{...headers,'content-type':o.httpMetadata?.contentType||'image/jpeg','cache-control':'private, no-store','content-disposition':'attachment'}});}
  if(!['/api/account','/api/safety'].includes(path)&&!path.startsWith('/api/appeal/')&&!accepted(me)){
@@ -378,7 +429,7 @@ export async function handler(request,env,identity=null){
   if(!item)return err('This item is unavailable.',404);
   if(method==='GET'){
    if(item.author!==id)return err('Only the author can view receipts.',403);
-   const viewers=isPost?await rows(db,`SELECT v.handle FROM post_view_receipts r JOIN profiles v ON v.id=r.viewer WHERE r.post=? AND r.viewed_at>? AND v.receipt_consent_at IS NOT NULL AND v.receipt_consent_version=? AND v.age_confirmed=1 AND v.accepted_version=? AND member_visible(?,r.viewer) AND post_visible(r.viewer,r.post) ORDER BY v.handle`,target,now()-30*DAY,RECEIPT_VERSION,TERMS_VERSION,id):await rows(db,`SELECT v.handle FROM story_view_receipts r JOIN profiles v ON v.id=r.viewer WHERE r.story=? AND v.receipt_consent_at IS NOT NULL AND v.receipt_consent_version=? AND v.age_confirmed=1 AND v.accepted_version=? AND member_visible(?,r.viewer) AND approved_viewer(r.viewer,?) ORDER BY v.handle`,target,RECEIPT_VERSION,TERMS_VERSION,id,id);
+   const viewers=isPost?await rows(db,`SELECT v.handle FROM post_view_receipts r JOIN profiles v ON v.id=r.viewer WHERE r.post=? AND r.viewed_at>? AND v.receipt_consent_at IS NOT NULL AND v.receipt_consent_version=? AND v.age_confirmed=1 AND v.accepted_version=? AND member_visible(?,r.viewer) AND post_visible(r.viewer,r.post) ORDER BY v.handle`,target,now()-30*DAY,RECEIPT_VERSION,TERMS_VERSION,id):await rows(db,`SELECT v.handle FROM story_view_receipts r JOIN profiles v ON v.id=r.viewer WHERE r.story=? AND v.receipt_consent_at IS NOT NULL AND v.receipt_consent_version=? AND v.age_confirmed=1 AND v.accepted_version=? AND member_visible(?,r.viewer) AND story_visible(r.viewer,r.story) ORDER BY v.handle`,target,RECEIPT_VERSION,TERMS_VERSION,id);
    return json({viewers, count:viewers.length});
   }
   if(method==='POST'){
@@ -426,16 +477,19 @@ export async function handler(request,env,identity=null){
   return json({profile:publicProfile(await first(db,'SELECT * FROM profiles WHERE id=?',id))});
  }
  if(path==='/api/stories'&&method==='GET'){
-  return json({stories:await rows(db,`SELECT s.id,s.author,s.body,s.alt,s.created,s.expires,CASE WHEN s.author=? THEN (SELECT count(*) FROM story_view_receipts r JOIN profiles v ON v.id=r.viewer WHERE r.story=s.id AND v.receipt_consent_at IS NOT NULL AND v.receipt_consent_version=? AND v.age_confirmed=1 AND v.accepted_version=(SELECT policy_version FROM signup_control WHERE slot=1) AND member_visible(s.author,r.viewer) AND approved_viewer(r.viewer,s.author)) ELSE NULL END AS view_count,(s.image_key IS NOT NULL) AS has_image,u.display_name,u.handle,u.color,(u.avatar_key IS NOT NULL) AS has_avatar FROM stories s JOIN profiles u ON u.id=s.author WHERE s.hidden=0 AND s.expires>? AND approved_viewer(?,s.author) ORDER BY s.created DESC LIMIT 100`,id,RECEIPT_VERSION,now(),id)});
+  return json({stories:await rows(db,`SELECT s.id,s.author,s.body,s.alt,s.created,s.expires,s.audience,CASE WHEN s.author=? THEN (SELECT count(*) FROM story_view_receipts r JOIN profiles v ON v.id=r.viewer WHERE r.story=s.id AND v.receipt_consent_at IS NOT NULL AND v.receipt_consent_version=? AND v.age_confirmed=1 AND v.accepted_version=(SELECT policy_version FROM signup_control WHERE slot=1) AND member_visible(s.author,r.viewer) AND story_visible(r.viewer,s.id)) ELSE NULL END AS view_count,(s.image_key IS NOT NULL) AS has_image,u.display_name,u.handle,u.color,(u.avatar_key IS NOT NULL) AS has_avatar FROM stories s JOIN profiles u ON u.id=s.author WHERE s.hidden=0 AND s.expires>? AND story_visible(?,s.id) ORDER BY s.created DESC LIMIT 100`,id,RECEIPT_VERSION,now(),id)});
  }
  if(path==='/api/stories'&&method==='POST'){
   const d=await body(request);if(!sharingReviewed(d))return sharingError();const text=safeText(d.text||'',550),alt=safeText(d.alt||'',220);
   if(text===null||alt===null||(!text&&!d.photo))return err('Write a short story or choose a photo.');
   if(d.photo&&!alt)return err('Describe the photo for accessibility.');
+  const audience=d.audience??'followers',recipients=d.recipients??[];
+  if(!['followers','selected'].includes(audience)||!validRecipients(recipients,id)||(audience==='followers'&&(recipients.length||d.circleId!=null))||(audience==='selected'&&(!recipients.length||!d.circleId)))return err('Choose all approved followers or a non-empty JourCircle.');
+  if(audience==='selected'&&(!await discoveryOpen(db)||d.audienceConfirmed!==true||!await validateCircleShare(db,id,d.circleId,recipients)||!await reviewRecipients(db,id,recipients)))return err('This circle changed or is no longer available. Review its members before sharing.');
   if(await limited(db,id,'story',4))return err('You can share up to four stories per hour.',429);
   const storyId=uid(),created=now();let key=null;
   if(d.photo){if(!env.BUCKET)return err('Photo storage is not ready.',503);let img;try{img=imageBytes(d.photo)}catch(e){return err(e.message)}key='stories/'+storyId;await env.BUCKET.put(key,img.bytes,{httpMetadata:{contentType:img.mime}})}
-  try{await run(db,'INSERT INTO stories(id,author,body,image_key,alt,created,expires) VALUES(?,?,?,?,?,?,?)',storyId,id,text,key,alt,created,created+DAY)}catch(e){if(key)await run(db,'INSERT OR IGNORE INTO media_cleanup_queue(object_key,queued) VALUES(?,?)',key,now());throw e}
+  try{await run(db,'INSERT INTO stories(id,author,body,image_key,alt,created,expires,audience) VALUES(?,?,?,?,?,?,?,?)',storyId,id,text,key,alt,created,created+DAY,audience);for(const recipient of recipients)await run(db,'INSERT INTO story_audience_members(story,recipient) VALUES(?,?)',storyId,recipient)}catch(e){if(key)await run(db,'INSERT OR IGNORE INTO media_cleanup_queue(object_key,queued) VALUES(?,?)',key,now());throw e}
   return json({id:storyId},201);
  }
  if(path.startsWith('/api/story/')&&method==='DELETE'){
@@ -536,9 +590,35 @@ export async function handler(request,env,identity=null){
   }
   return err('Choose a relationship action.');
  }
+ if(path==='/api/circles'&&method==='GET'){
+  return json({circles:await ownCircles(db,id),followers:await eligibleFollowers(db,id),available:await discoveryOpen(db)});
+ }
+ if(path==='/api/circles'&&method==='POST'){
+  const d=await body(request),name=safeText(d.name,32),recipients=d.members??[],circleId=d.id??null;
+  if(d.privacyReviewed!==true)return err('Confirm that your circle label and membership do not record sensitive personal information.');
+  if(!name||!validRecipients(recipients,id)||(circleId!==null&&!validId(circleId)))return err('Choose a circle name (up to 32 characters) and approved followers.');
+  if(!await discoveryOpen(db))return err('JourCircles is unavailable in this access mode.',403);
+  await circleLock(db,id);
+  const own=await ownCircles(db,id);
+  if(circleId&&!own.some(c=>c.id===circleId))return err('Circle not found.',404);
+  if(!circleId&&own.length>=12)return err('You can create up to twelve circles.');
+  if(own.some(c=>c.id!==circleId&&c.name.toLowerCase()===name.toLowerCase()))return err('You already have a circle with this name.');
+  if(!await reviewRecipients(db,id,recipients))return err('One of these people is no longer an eligible follower. Refresh the selection.');
+  if(await limited(db,id,'circle-write',60))return err('Please slow down before editing more circles.',429);
+  const cid=circleId||uid();
+  if(circleId){await run(db,'UPDATE circles SET name=?,updated=? WHERE id=? AND owner=?',name,now(),cid,id);await run(db,'DELETE FROM circle_members WHERE circle=? AND owner=?',cid,id);}
+  else await run(db,'INSERT INTO circles(id,owner,name,created,updated) VALUES(?,?,?,?,?)',cid,id,name,now(),now());
+  for(const recipient of recipients)await run(db,'INSERT INTO circle_members(circle,owner,recipient) VALUES(?,?,?)',cid,id,recipient);
+  return json({circles:await ownCircles(db,id),followers:await eligibleFollowers(db,id),available:true},circleId?200:201);
+ }
+ const circleDelete=path.match(/^\/api\/circles\/([a-f0-9-]{36})$/);
+ if(circleDelete&&method==='DELETE'){
+  await circleLock(db,id);const r=await run(db,'DELETE FROM circles WHERE id=? AND owner=?',circleDelete[1],id);
+  if(!r.meta?.changes)return err('Circle not found.',404);
+  return json({ok:true});
+ }
  if(path==='/api/post-audience'&&method==='GET'){
-  const followers=await rows(db,'SELECT p.id,p.handle FROM following f JOIN profiles p ON p.id=f.actor WHERE f.target=? AND member_visible(?,p.id) AND p.age_confirmed=1 AND p.accepted_version=? ORDER BY p.handle',id,id,TERMS_VERSION);
-  return json({followers,broaderAvailable:await discoveryOpen(db)});
+  return json({followers:await eligibleFollowers(db,id),circles:await ownCircles(db,id),broaderAvailable:await discoveryOpen(db)});
  }
  if(path==='/api/posts'&&method==='POST'){
   const d=await body(request);if(!sharingReviewed(d))return sharingError();const text=safeText(d.text||'',1800),alt=safeText(d.alt||'',220);
@@ -549,11 +629,9 @@ export async function handler(request,env,identity=null){
   if(!['followers','global','selected'].includes(audience))return err('Choose a valid post audience.');
   if(audience!=='followers'&&(!await discoveryOpen(db)||d.audienceConfirmed!==true))return err('Review and confirm the audience before sharing.');
   const recipients=d.recipients??[];
-  if(!Array.isArray(recipients)||recipients.length>99||recipients.some(x=>!validId(x)||x===id)||new Set(recipients).size!==recipients.length||(audience==='selected'?recipients.length===0:recipients.length!==0))return err('Choose one or more eligible approved followers, or choose another audience.');
-  for(const recipient of [...recipients].sort()){
-   await lockPair(db,id,recipient);
-   if(!await first(db,'SELECT 1 WHERE approved_viewer(?,?) AND EXISTS(SELECT 1 FROM profiles p WHERE p.id=? AND p.age_confirmed=1 AND p.accepted_version=?)',recipient,id,recipient,TERMS_VERSION))return err('One of these people is no longer an eligible follower. Refresh the selection.');
-  }
+  if(!validRecipients(recipients,id)||(audience==='selected'?recipients.length===0:recipients.length!==0))return err('Choose one or more eligible approved followers, or choose another audience.');
+  if(d.circleId!=null&&(audience!=='selected'||!await validateCircleShare(db,id,d.circleId,recipients)))return err('This circle changed or is no longer available. Review its members before sharing.');
+  if(!await reviewRecipients(db,id,recipients))return err('One of these people is no longer an eligible follower. Refresh the selection.');
   if(await limited(db,id,'post',6))return err('You have posted quite a lot this hour. Take a moment and try again later.',429);
   const postId=uid();let key=null;
   if(d.photo){if(!env.BUCKET)return err('Photo storage is not ready.',503);let img;try{img=imageBytes(d.photo)}catch(e){return err(e.message)}key='posts/'+postId;await env.BUCKET.put(key,img.bytes,{httpMetadata:{contentType:img.mime}})}
@@ -697,7 +775,7 @@ export async function handler(request,env,identity=null){
   }
   await run(db,'UPDATE dm_control SET enabled=?,reviewed_at=? WHERE slot=1',d.enabled,d.enabled?now():null);return json({enabled:d.enabled});
  }
- const dmRoute=path.match(/^\/api\/dm\/([a-f0-9-]{36})(?:\/(read|erase|typing))?$/);
+ const dmRoute=path.match(/^\/api\/dm\/([a-f0-9-]{36})(?:\/(read|erase|typing|search))?$/);
  if(dmRoute){
   const [,peer,action]=dmRoute;
   if(action==='erase'&&method==='POST'){
@@ -707,8 +785,13 @@ export async function handler(request,env,identity=null){
   if(!await dmGate(db,env)||!me.dm_enabled)return err('Messaging is not enabled.',403);
   const partner=await dmPeer(db,id,peer);if(!partner)return err('This conversation is unavailable. Both members must approve each other and enable messages.',404);
   if(!action&&method==='GET'){
-   const messages=await rows(db,`SELECT id,author,body,gif_id,created,expires,seen FROM direct_messages WHERE ((author=? AND recipient=?) OR (author=? AND recipient=?)) AND hidden=0 AND expires>? ORDER BY created DESC,id DESC LIMIT 100`,id,peer,peer,id,now());
-   const reactions=await dmReactionRows(db,id,messages.map(m=>m.id));const t=await first(db,'SELECT expires FROM dm_typing WHERE actor=? AND recipient=? AND expires>?',peer,id,now());return json({peer:partner,typingForMs:Math.max(0,Math.min(7000,Number(t?.expires||0)-now())),messages:messages.reverse().map(m=>({...m,reactions:reactionList(reactions.filter(r=>r.message===m.id))}))});
+   const {messages}=await dmConversationRows(db,id,peer);const {messages:pins}=await dmConversationRows(db,id,peer,'pins');
+   const t=await first(db,'SELECT expires FROM dm_typing WHERE actor=? AND recipient=? AND expires>?',peer,id,now());return json({peer:partner,typingForMs:Math.max(0,Math.min(7000,Number(t?.expires||0)-now())),messages,pins,stamp:await dmConversationStamp(db,id,peer)});
+  }
+  if(action==='search'&&method==='POST'){
+   const d=await body(request),query=safeText(d.query,100);if(!query||query.length<2)return err('Search with 2–100 characters.');
+   if(await limited(db,id,'dm-search',60))return err('Please slow down searches.',429);
+   const stamp=await dmConversationStamp(db,id,peer),result=await dmConversationRows(db,id,peer,'search',query);if(stamp!==await dmConversationStamp(db,id,peer)||!await dmGate(db,env)||!await dmPeer(db,id,peer))return err('This conversation changed. Search again.',409);return json({...result,stamp});
   }
   if(action==='typing'&&method==='POST'){
    const d=await body(request);if(typeof d.active!=='boolean')return err('Invalid typing status.');
@@ -721,8 +804,8 @@ export async function handler(request,env,identity=null){
    return json({ok:true});
   }
   if(action==='read'&&method==='POST'){
-   const d=await body(request),ids=Array.isArray(d.ids)?d.ids.filter(validId).slice(0,100):[];
-   let marked=0;for(const mid of ids){const r=await run(db,'UPDATE direct_messages SET seen=true WHERE id=? AND author=? AND recipient=? AND hidden=0 AND expires>? AND NOT seen',mid,peer,id,now());marked+=r.meta?.changes||0;}if(marked)await dmSignal(db,env,peer);
+   const d=await body(request),received=Array.isArray(d.messages)?d.messages.filter(m=>validId(m?.id)&&Number.isSafeInteger(m.revision)&&m.revision>=1&&m.revision<=2147483647).slice(0,150):Array.isArray(d.ids)?d.ids.filter(validId).slice(0,100).map(id=>({id,revision:1})):[];
+   let marked=0;for(const m of received){const r=await run(db,'UPDATE direct_messages SET seen=true WHERE id=? AND revision=? AND author=? AND recipient=? AND hidden=0 AND expires>? AND NOT seen',m.id,m.revision,peer,id,now());marked+=r.meta?.changes||0;}if(marked)await dmSignal(db,env,peer);
    return json({ok:true});
   }
   if(!action&&method==='POST'){
@@ -731,8 +814,39 @@ export async function handler(request,env,identity=null){
    await lockPair(db,id,peer);
    if(!await dmGate(db,env)||!await dmPeer(db,id,peer))return err('This conversation is no longer available.',404);
    if(await limited(db,id,'dm-send',40)||await limited(db,id,'dm-minute',8,60000))return err('Please slow down and try again later.',429);
-   const t=now();await run(db,'INSERT INTO direct_messages(id,author,recipient,body,created,expires,gif_id) VALUES(?,?,?,?,?,?,?)',uid(),id,peer,text,t,t+30*DAY,d.gifId||null);await run(db,'DELETE FROM dm_typing WHERE actor=?',id);await dmSignal(db,env,id,peer);return json({ok:true},201);
+   const t=now();let reply=null;if(d.replyTo!=null){if(!validId(d.replyTo)||!Number.isSafeInteger(d.replyRevision)||d.replyRevision<1||d.replyRevision>2147483647)return err('Choose a valid message to reply to.');reply=await first(db,`SELECT m.id,m.revision FROM direct_messages m WHERE m.id=? AND ${dmPairWhere} FOR UPDATE`,d.replyTo,id,peer,peer,id,t);if(!reply||reply.revision!==d.replyRevision)return err('That original message has changed or is unavailable. Select it again, or send without a reply.',409);}
+   await run(db,'INSERT INTO direct_messages(id,author,recipient,body,created,expires,gif_id,reply_to,is_reply,reply_revision) VALUES(?,?,?,?,?,?,?,?,?,?)',uid(),id,peer,text,t,t+30*DAY,d.gifId||null,reply?.id||null,!!reply,reply?.revision||null);await run(db,'DELETE FROM dm_typing WHERE actor=?',id);await dmSignal(db,env,id,peer);return json({ok:true},201);
   }
+ }
+ const dmUpgrade=path.match(/^\/api\/dm-message\/([a-f0-9-]{36})\/(pin|edit)$/);
+ if(dmUpgrade&&method==='POST'){
+  if(!await dmGate(db,env)||!me.dm_enabled)return err('Messaging is not enabled.',403);
+  const [,mid,action]=dmUpgrade;
+  const message=await first(db,'SELECT author,recipient FROM direct_messages WHERE id=? AND (author=? OR recipient=?) AND hidden=0 AND expires>?',mid,id,id,now());if(!message)return err('Message unavailable.',404);
+  const peer=message.author===id?message.recipient:message.author;
+  await lockPair(db,id,peer);
+  if(!await dmGate(db,env)||!await dmPeer(db,id,peer))return err('Message unavailable.',404);
+  const m=await first(db,`SELECT m.id,m.author,m.recipient,m.body,m.gif_id,m.revision FROM direct_messages m WHERE m.id=? AND ${dmPairWhere} FOR UPDATE`,mid,id,peer,peer,id,now());if(!m)return err('Message unavailable.',404);
+  const d=await body(request);
+  if(action==='pin'){
+   if(typeof d.active!=='boolean')return err('Choose whether to pin the message.');
+   if(d.active){
+    const prior=await first(db,'SELECT 1 FROM dm_private_pins WHERE actor=? AND message=?',id,mid);if(prior)return json({pinned:true});
+    const n=await first(db,`SELECT count(*) AS n FROM dm_private_pins p JOIN direct_messages m ON m.id=p.message WHERE p.actor=? AND ${dmPairWhere}`,id,id,peer,peer,id,now());if(n.n>=20)return err('You can pin up to 20 messages per conversation. Unpin one first.',409);
+    if(await limited(db,id,'dm-pin',60))return err('Please slow down and try again later.',429);
+    await run(db,'INSERT INTO dm_private_pins(actor,message,created) VALUES(?,?,?) ON CONFLICT DO NOTHING',id,mid,now());
+   }else await run(db,'DELETE FROM dm_private_pins WHERE actor=? AND message=?',id,mid);
+   return json({pinned:d.active});
+  }
+  if(m.author!==id)return err('Only the sender can edit a message.',403);
+  const text=safeText(d.text??'',1000);if(text===null||(!text&&!m.gif_id)||!sharingReviewed(d))return err('Write up to 1,000 characters and check the privacy reminder.');
+  if(/https?:\/\/|www\.|(?:[a-z0-9-]+\.)+(?:com|net|org|nl|io|gg)\b/i.test(text))return err('Links are not supported in private beta messages.');
+  if(!Number.isSafeInteger(d.revision)||d.revision!==m.revision)return err('This message changed. Refresh and try again.',409);
+  if(m.body===text)return json({ok:true,unchanged:true});
+  if(await first(db,"SELECT 1 FROM reports WHERE target_type='message' AND target_id=? AND status='open'",mid))return err('This message cannot be edited right now.',409);
+  if(await limited(db,id,'dm-edit',40))return err('Please slow down and try again later.',429);
+  await run(db,'UPDATE direct_messages SET body=?,edited_at=?,revision=revision+1,seen=false WHERE id=?',text,now(),mid);
+  await dmSignal(db,env,id,peer);return json({ok:true});
  }
  const dmReact=path.match(/^\/api\/dm-message\/([a-f0-9-]{36})\/reaction$/);
  if(dmReact&&method==='POST'){
@@ -759,7 +873,7 @@ export async function handler(request,env,identity=null){
  if(path==='/api/report'&&method==='POST'){
   const d=await body(request),reason=safeText(d.reason,300);
   if(!reason||!['post','profile','comment','story','message'].includes(d.type)||!validId(d.target))return err('Choose a reason for your report.');
-  let target;if(d.type==='post')target=await canSee(db,id,d.target);else if(d.type==='story')target=await visibleStory(db,id,d.target);else if(d.type==='message')target=await first(db,'SELECT * FROM direct_messages WHERE id=? AND recipient=? AND expires>? AND hidden=0',d.target,id,now());else if(d.type==='profile')target=!await unavailable(db,id,d.target)&&await first(db,'SELECT id FROM profiles WHERE id=?',d.target);else {const c=await first(db,'SELECT * FROM comments WHERE id=? AND hidden=0',d.target);target=c&&await canSee(db,id,c.post)&&await first(db,'SELECT 1 AS yes FROM posts WHERE id=? AND comment_thread_visible(?,?,author)',c.post,id,c.id)}
+  let target;if(d.type==='post')target=await canSee(db,id,d.target);else if(d.type==='story')target=await visibleStory(db,id,d.target);else if(d.type==='message')target=await first(db,'SELECT * FROM direct_messages WHERE id=? AND recipient=? AND expires>? AND hidden=0 FOR UPDATE',d.target,id,now());else if(d.type==='profile')target=!await unavailable(db,id,d.target)&&await first(db,'SELECT id FROM profiles WHERE id=?',d.target);else {const c=await first(db,'SELECT * FROM comments WHERE id=? AND hidden=0',d.target);target=c&&await canSee(db,id,c.post)&&await first(db,'SELECT 1 AS yes FROM posts WHERE id=? AND comment_thread_visible(?,?,author)',c.post,id,c.id)}
   if(!target)return err('Item not found.',404);
   const recentReports=await first(db,'SELECT count(*) AS n FROM reports WHERE reporter=? AND created>?',id,now()-3600000);if(recentReports.n>=12)return err('Too many reports this hour. Contact jourhelp@icloud.com for urgent safety issues.',429);
   const prior=await first(db,'SELECT id FROM reports WHERE reporter=? AND target_type=? AND target_id=? AND status=\'open\'',id,d.type,d.target);
