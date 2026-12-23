@@ -144,16 +144,19 @@ export async function pushClaim(env,terms,testDevice=null){
 export async function pushSendOne(item,env,generate,fetcher=fetch){
  let details;
  try{details=generate(item.subscription,JSON.stringify(item.payload),{
-  vapidDetails:{subject:'mailto:jourhelp@icloud.com',publicKey:env.PUSH_PUBLIC_KEY,privateKey:env.PUSH_PRIVATE_KEY},TTL:60,urgency:'normal',contentEncoding:'aes128gcm',topic:'jourstory'
+  vapidDetails:{subject:'mailto:jourhelp@icloud.com',publicKey:env.PUSH_PUBLIC_KEY,privateKey:env.PUSH_PRIVATE_KEY},TTL:60,urgency:'normal',contentEncoding:'aes128gcm'
  })}catch{return {ok:false,status:0,reason:'EncryptionFailed'}}
  try{
   if(!pushEndpoint(details.endpoint)||details.endpoint!==item.subscription.endpoint)return {ok:false,status:0,reason:'InvalidEndpoint'};
   const headers=new Headers(details.headers);
+  // Topic is optional. APNs validates it as base64url; omit it entirely.
+  // The worker still groups delivered alerts via its local notification tag.
+  headers.delete('topic');
   // Let fetch calculate the Content-Length rather than forcing Node's header in Deno.
   headers.delete('content-length');
   const response=await fetcher(details.endpoint,{method:'POST',headers,body:new Uint8Array(details.body),redirect:'error',signal:AbortSignal.timeout(6000)});
   let reason=null;
-  if(!response.ok){try{const d=await response.json();const allowed=['BadJwtToken','BadVapidToken','BadAuthorizationHeader','InvalidToken','BadWebPushRequest','BadMessageId','BadPayload','PayloadTooLarge','Unregistered','TooManyRequests','ExpiredToken','Forbidden','MissingTopic','BadTopic','TopicDisallowed','BadTtl','BadUrgency','BadContentEncoding','BadCryptoKey','BadEncryption'];if(allowed.includes(d?.reason))reason=d.reason}catch{}}
+  if(!response.ok){try{const d=await response.json();const allowed=['BadWebPushTopic','VapidPkHashMismatch','BadVapidPublicKey','BadPath','MethodNotAllowed','IdleTimeout','InternalServerError','ServiceUnavailable','Shutdown','BadJwtToken','BadVapidToken','BadAuthorizationHeader','InvalidToken','BadWebPushRequest','BadMessageId','BadPayload','PayloadTooLarge','Unregistered','TooManyRequests','ExpiredToken','Forbidden','MissingTopic','BadTopic','TopicDisallowed','BadTtl','BadUrgency','BadContentEncoding','BadCryptoKey','BadEncryption'];if(allowed.includes(d?.reason))reason=d.reason}catch{}}
   const seconds=Number(response.headers.get('retry-after'));
   return {ok:response.ok,status:response.status,reason,retryAfter:Number.isFinite(seconds)&&seconds>0?Math.ceil(seconds):null};
  }catch(error){return {ok:false,status:0,reason:error?.name==='TimeoutError'||error?.name==='AbortError'?'ProviderTimeout':'ProviderConnectionFailed'}}
