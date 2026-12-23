@@ -21,8 +21,8 @@ for(const actor of ['a','b','c','d']){
  await ok('/api/push/subscribe',actor,'POST',{consent:true,version:'2026-12-23-device-1',categories:['messages'],subscription:{endpoint:'https://fcm.googleapis.com/fcm/send/synthetic-'+actor,keys:{auth:Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url'),p256dh}}});
 }
 const draft={name:'Cosy group',icon:'heart',members:[b.id,c.id],reviewed:true,privacyReviewed:true};
-assert.equal((await req('/api/groups','a','POST',draft)).status,409);
-await follow('b','c',b,c);await follow('c','b',c,b);
+assert.equal((await req('/api/groups','b','POST',{...draft,members:[a.id,c.id]})).status,409);
+assert.equal((await req('/api/groups','a','POST',{...draft,members:[b.id,d.id]})).status,409);
 assert.equal((await req('/api/groups','a','POST',{...draft,members:[b.id,b.id]})).status,400);
 const make=async()=>'/api/groups/'+(await ok('/api/groups','a','POST',draft)).id;
 const gid=await make(),share={text:'Private hello',privacyReviewed:true,gifId:'heart'};
@@ -30,7 +30,10 @@ assert.equal((await req(gid,'d')).status,404);assert.equal((await req(gid,null))
 assert.equal((await req(gid+'/send','a','POST',share)).status,409);assert.equal((await pushClaim(env,terms.version)).length,0);
 assert.equal((await req(gid+'/accept','b','POST',{reviewed:true,rosterKey:'bad'})).status,409);
 const accept=async(path,actor)=>{const snapshot=await ok(path,actor);assert.equal(snapshot.roster.length,3);await ok(path+'/accept',actor,'POST',{reviewed:true,rosterKey:snapshot.rosterKey})};
-await accept(gid,'b');assert.equal((await ok(gid,'a')).group.state,'pending');await accept(gid,'c');assert.equal((await ok(gid,'a')).group.state,'active');
+await accept(gid,'b');assert.equal((await ok(gid,'a')).group.state,'pending');await accept(gid,'c');assert.equal((await ok(gid,'a')).group.state,'active');assert.equal((await ok(gid,'a')).group.creatorOnly,true);
+// Non-creator members can communicate without a follow relationship.
+const cross=await ok(gid+'/send','b','POST',{...share,text:'Hello everyone'});assert.ok((await ok(gid,'c')).messages.some(m=>m.id===cross.id));
+await ok(gid+'/delete-message','b','POST',{id:cross.id,confirm:true});
 assert.equal((await req(gid+'/send','a','POST',{...share,privacyReviewed:false})).status,400);
 assert.equal((await req(gid+'/send','d','POST',share)).status,404);
 env.dmSignals.length=0;const sent=await ok(gid+'/send','a','POST',share);
@@ -56,6 +59,13 @@ const expired=await ok(another+'/send','b','POST',{...share,text:'Expired'});
 await env.pg.query('UPDATE chat_group_messages SET created=$1,expires=$2 WHERE id=$3',[Date.now()-31*86400000,Date.now()-86400000,expired.id]);
 assert.equal((await ok(another,'a')).messages.length,0);
 await ok(gid+'/leave','b','POST',{confirm:true});assert.equal((await ok(gid,'a')).group.state,'closed');assert.equal((await ok(gid,'a')).messages.length,0);assert.equal((await ok('/api/moderation','a')).reports.find(r=>r.target_id===sent.id).content,'Private hello');
+await follow('b','c',b,c);await follow('c','b',c,b);
+const legacy=await make();await env.pg.query('UPDATE chat_groups SET creator_only=false WHERE id=$1',[legacy.split('/').pop()]);await accept(legacy,'b');await accept(legacy,'c');assert.equal((await ok(legacy,'a')).group.creatorOnly,false);
+await ok('/api/follow/'+c.id,'b','POST',{active:false});assert.equal((await ok(another,'a')).group.state,'active');assert.equal((await ok(legacy,'a')).group.state,'closed');
 await ok('/api/block/'+c.id,'b','POST',{active:true});assert.equal((await ok(another,'a')).group.state,'closed');
+assert.equal((await req('/api/groups','a','POST',draft)).status,409);
+await ok('/api/block/'+c.id,'b','POST',{active:false});
+const final=await make();await accept(final,'b');await accept(final,'c');
+await ok('/api/follow/'+c.id,'a','POST',{active:false});assert.equal((await ok(final,'b')).group.state,'closed');
 const priv=(await env.pg.query("SELECT relrowsecurity,has_table_privilege('anon','jourstory.chat_group_messages','SELECT') AS anon_access,has_table_privilege('authenticated','jourstory.chat_group_messages','SELECT') AS auth_access FROM pg_class WHERE oid='jourstory.chat_group_messages'::regclass")).rows[0];assert.deepEqual(priv,{relrowsecurity:true,anon_access:false,auth_access:false});
 await env.pg.close();console.log('Verified private group mutual eligibility, unanimous fixed-roster consent, access and cross-group denial, privacy review, expiry, unread, export, report evidence, leave and block closure, RLS.');

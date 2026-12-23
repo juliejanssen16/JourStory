@@ -34,7 +34,7 @@ async function gcGroup(db,id,gid){
  return gcFirst(db,'SELECT g.*,m.accepted_at,m.last_read,group_roster_eligible(g.id) AS eligible FROM chat_groups g JOIN chat_group_members m ON m.group_id=g.id WHERE g.id=? AND m.profile_id=?',gid,id);
 }
 const gcState=(g,t)=>g?.closed_at||!g?.eligible||(!g.opened&&g.invite_expires<=t)?'closed':g.opened?'active':'pending';
-const gcSummary=(g,t)=>gcState(g,t)==='closed'?{id:g.id,state:'closed',closedAt:g.closed_at||null}:{id:g.id,name:g.name,icon:g.icon,state:gcState(g,t),created:g.created,inviteExpires:g.invite_expires,accepted:!!g.accepted_at,creator:g.creator,rosterSize:g.roster_size};
+const gcSummary=(g,t)=>gcState(g,t)==='closed'?{id:g.id,state:'closed',closedAt:g.closed_at||null}:{id:g.id,name:g.name,icon:g.icon,state:gcState(g,t),created:g.created,inviteExpires:g.invite_expires,accepted:!!g.accepted_at,creator:g.creator,creatorOnly:!!g.creator_only,rosterSize:g.roster_size};
 async function gcClose(db,env,gid,t,roster){await gcRun(db,'SELECT group_close(?,?)',gid,t);await gcSignal(db,env,roster.map(r=>r.id))}
 async function gcLocked(db,id,gid){
  const initial=await gcGroup(db,id,gid);if(!initial)return null;
@@ -51,7 +51,7 @@ export async function groupCleanup(env){
 }
 export async function groupExport(env,id){
  const db=env.DB,t=Date.now();
- return {groups:await gcRows(db,'SELECT g.id,g.name,g.icon,g.created,g.opened,g.closed_at,g.invite_expires,m.accepted_at FROM chat_groups g JOIN chat_group_members m ON m.group_id=g.id WHERE m.profile_id=? ORDER BY g.created',id),
+ return {groups:await gcRows(db,'SELECT g.id,g.name,g.icon,g.created,g.opened,g.closed_at,g.invite_expires,g.creator_only,m.accepted_at FROM chat_groups g JOIN chat_group_members m ON m.group_id=g.id WHERE m.profile_id=? ORDER BY g.created',id),
  messages:await gcRows(db,'SELECT m.id,m.group_id,m.author,m.body,m.gif_id,m.created,m.expires,m.hidden FROM chat_group_messages m JOIN chat_group_members u ON u.group_id=m.group_id JOIN chat_groups g ON g.id=m.group_id WHERE u.profile_id=? AND m.expires>? AND (m.author=? OR (g.opened IS NOT NULL AND g.closed_at IS NULL AND group_roster_eligible(g.id) AND m.hidden=0)) ORDER BY m.created',id,t,id)};
 }
 export async function groupEraseAll(env,id){
@@ -86,14 +86,15 @@ export async function groupChatRoute(request,env,me,terms,helpers){
   if(!await gcGate(db,env))return gcError('Group messaging is not enabled.',403);
   for(const member of ids){
    if(!await gcFirst(db,'SELECT 1 FROM profiles p WHERE p.id=? AND p.dm_enabled AND p.age_confirmed=1 AND p.accepted_version=? AND member_visible(p.id,p.id)',member,terms))return gcError('Every group member must be eligible.',409);
-   for(const other of ids)if(other!==member&&!await gcFirst(db,'SELECT 1 WHERE approved_viewer(?,?)',member,other))return gcError('Every participant must be a mutual approved follower of every other participant.',409);
+   if(member!==id&&!await gcFirst(db,'SELECT 1 WHERE approved_viewer(?,?) AND approved_viewer(?,?)',id,member,member,id))return gcError('The creator must mutually follow every invited participant.',409);
+   for(const other of ids)if(other!==member&&!await gcFirst(db,'SELECT 1 WHERE member_visible(?,?)',member,other))return gcError('A blocked or unavailable participant cannot join this group.',409);
   }
   for(const member of [...ids].sort()){
    await gcFirst(db,"SELECT pg_advisory_xact_lock(hashtextextended('group-create:'||?,0))",member);
    if(Number((await gcFirst(db,'SELECT count(*) AS n FROM chat_groups g JOIN chat_group_members m ON m.group_id=g.id WHERE m.profile_id=? AND g.closed_at IS NULL AND (g.opened IS NOT NULL OR g.invite_expires>?)',member,t)).n)>=20)return gcError('One participant has reached the group limit.',429);
   }
   if(await gcLimit(db,id,'group-create',5))return gcError('Too many group invitations. Try again later.',429);
-  const gid=crypto.randomUUID();await gcRun(db,'INSERT INTO chat_groups(id,creator,name,icon,roster_size,created,invite_expires) VALUES(?,?,?,?,?,?,?)',gid,id,name,d.icon,ids.length,t,t+7*gcDay);
+  const gid=crypto.randomUUID();await gcRun(db,'INSERT INTO chat_groups(id,creator,name,icon,roster_size,created,invite_expires,creator_only) VALUES(?,?,?,?,?,?,?,true)',gid,id,name,d.icon,ids.length,t,t+7*gcDay);
   for(const member of ids)await gcRun(db,'INSERT INTO chat_group_members(group_id,profile_id,accepted_at) VALUES(?,?,?)',gid,member,member===id?t:null);
   await gcSignal(db,env,ids);return gcReply({id:gid},201);
  }
