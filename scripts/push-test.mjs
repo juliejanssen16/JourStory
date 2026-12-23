@@ -17,10 +17,19 @@ for(const url of ['http://127.0.0.1/test','https://fcm.googleapis.com.evil.test/
 for(const url of ['https://fcm.googleapis.com/fcm/send/abc:xyz','https://updates.push.services.mozilla.com/wpush/v2/abc','https://web.push.apple.com/abcdef','https://wns2.notify.windows.com/?token=abc'])assert.equal(pushEndpoint(url),url);
 async function makeSub(token){const receiver=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);const p256dh=Buffer.from(await crypto.subtle.exportKey('raw',receiver.publicKey)).toString('base64url');return {endpoint:'https://fcm.googleapis.com/fcm/send/'+token,keys:{auth:Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url'),p256dh}};}
 const aSub=await makeSub('synthetic-a'),bSub=await makeSub('synthetic-b'),cSub=await makeSub('synthetic-c');
-const pref={consent:true,version:'2026-12-23-device-1',categories:['messages','comments','reactions','connections','edits']};
+const pref={consent:true,version:'2026-12-23-device-1',categories:['messages','comments','reactions','connections','edits']},persistent={...pref,version:'2026-12-23-device-2',keepEnabled:true};
 assert.equal((await req('/api/push/subscribe','a','POST',{...pref,consent:false,subscription:aSub})).status,400);
 assert.equal((await req('/api/push/subscribe','a','POST',{...pref,subscription:{...aSub,endpoint:'https://example.test/secret'}})).status,400);
 const aDevice=await ok('/api/push/subscribe','a','POST',{...pref,subscription:aSub});
+assert.ok(aDevice.expires>Date.now()&&aDevice.expires<=Date.now()+30*86400000);
+assert.equal(aDevice.consentVersion,pref.version);
+assert.equal((await req('/api/push/subscribe','a','POST',{...persistent,keepEnabled:false,subscription:aSub})).status,400);
+assert.equal((await req('/api/push/subscribe','a','POST',{...pref,keepEnabled:true,subscription:aSub})).status,400);
+const {expires:legacyStill}= (await ok('/api/push/status','a')).devices[0];
+assert.equal(legacyStill,aDevice.expires,'stale/incomplete consent must leave previous date untouched');
+assert.equal((await ok('/api/push/status','a')).version,persistent.version);
+await assert.rejects(env.pg.query('UPDATE push_devices SET expires=NULL WHERE id=$1',[aDevice.id]),/check constraint/i);
+
 assert.equal((await req('/api/push/subscribe','b','POST',{...pref,subscription:aSub})).status,409);
 const bDevice=await ok('/api/push/subscribe','b','POST',{...pref,categories:['messages'],subscription:bSub});
 const cDevice=await ok('/api/push/subscribe','c','POST',{...pref,subscription:cSub});
@@ -54,7 +63,16 @@ await env.pg.query('UPDATE push_devices SET last_sent=0');
 await ok('/api/post/'+post+'/like','b','POST',{active:true});social=await pushClaim(env,version);assert.equal(social.length,1);assert.equal(social[0].id,aDevice.id);
 await env.pg.query('UPDATE push_devices SET last_sent=0');
 await ok('/api/comment/'+comment+'/reaction','a','POST',{emoji:'❤️'});assert.equal((await pushClaim(env,version)).length,0,'b opted out of reactions');
-await ok('/api/push/subscribe','b','POST',{...pref,subscription:bSub});
+const bPersistent=await ok('/api/push/subscribe','b','POST',{...persistent,subscription:bSub});
+assert.equal(bPersistent.id,bDevice.id,'upgrade keeps the same device');
+assert.equal(bPersistent.expires,null);
+assert.equal(bPersistent.consentVersion,persistent.version);
+assert.equal((await req('/api/push/subscribe','b','POST',{...pref,subscription:bSub})).status,409,'stale client cannot overwrite persistent choice');
+assert.equal((await ok('/api/push/status','b')).devices[0].expires,null);
+assert.equal((await ok('/api/export','b')).pushDevices[0].expires,null);
+await env.pg.query('UPDATE push_devices SET consent_at=0 WHERE profile_id=$1',[b.id]);
+await pushCleanup(env);
+assert.equal((await ok('/api/push/status','b')).devices[0].expires,null,'elapsed time alone does not remove a persistent subscription');
 const c2=(await ok('/api/post/'+post+'/comments','b','POST',{text:'Second comment',privacyReviewed:true})).id;
 await pushClaim(env,version);await env.pg.query('UPDATE push_devices SET last_sent=0');
 await ok('/api/comment/'+c2+'/reaction','a','POST',{emoji:'😊'});social=await pushClaim(env,version);assert.equal(social.length,1);assert.equal(social[0].id,bDevice.id);
@@ -77,13 +95,15 @@ await env.pg.query('UPDATE push_devices SET last_sent=0');
 await ok('/api/dm/'+b.id,'a','POST',{text:'Already read',privacyReviewed:true});chat=await ok('/api/dm/'+a.id,'b');await ok('/api/dm/'+a.id+'/read','b','POST',{ids:chat.messages.map(m=>m.id)});assert.equal((await pushClaim(env,version)).length,0);
 // Revoke before dispatch and preserve other members' subscriptions.
 await ok('/api/dm/'+b.id,'a','POST',{text:'Revoked',privacyReviewed:true});await ok('/api/push/withdraw','b','POST',{all:true});assert.equal((await pushClaim(env,version)).length,0);
-await ok('/api/push/subscribe','b','POST',{...pref,subscription:bSub});
+await ok('/api/push/subscribe','b','POST',{...persistent,subscription:bSub});
 await env.pg.query('UPDATE push_devices SET last_sent=0');
 await ok('/api/dm/'+b.id,'a','POST',{text:'Blocked',privacyReviewed:true});await ok('/api/block/'+a.id,'b','POST',{active:true});assert.equal((await pushClaim(env,version)).length,0,'blocked actors never create push deliveries');
 // Profile privacy pause erases subscriptions and pending signals.
+await ok('/api/push/subscribe','c','POST',{...persistent,subscription:cSub});
 await ok('/api/privacy-pause','c','POST',{active:true});assert.equal((await env.pg.query('SELECT count(*)::int AS n FROM push_devices WHERE profile_id=$1',[c.id])).rows[0].n,0);
 await ok('/api/push/withdraw','c','POST',{all:true}); // withdrawal works even paused
 await env.pg.query('UPDATE push_devices SET consent_at=0,expires=1 WHERE profile_id=$1',[a.id]);await pushCleanup(env);assert.equal((await ok('/api/push/status','a')).devices.length,0);
+assert.equal((await ok('/api/push/status','b')).devices[0].expires,null,'legacy expiry does not remove persistent device');
 await ok('/api/account','b','DELETE',{confirm:'DELETE'});assert.equal((await env.pg.query('SELECT count(*)::int AS n FROM push_devices WHERE profile_id=$1',[b.id])).rows[0].n,0);
 await env.pg.close();
-console.log('Verified push opt-in, endpoint allowlist, encrypted registration, ownership, private minimal payload, Web Push request encryption, mutual DMs, unread badges, read/withdraw/block/pause/expiry/deletion and one-time delivery.');
+console.log('Verified push opt-in, legacy expiry and explicit persistent consent, stale-client rejection, endpoint allowlist, encrypted registration, ownership, private minimal payload, Web Push request encryption, mutual DMs, unread badges, read/withdraw/block/pause/expiry/deletion and one-time delivery.');

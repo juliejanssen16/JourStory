@@ -1,7 +1,8 @@
-const SPOTIFY_CONSENT='2026-12-23-listening-2';
+const SPOTIFY_CONSENT_LEGACY='2026-12-23-listening-2', SPOTIFY_CONSENT_LONG='2026-12-23-listening-3';
+const spConsentValid=v=>v===SPOTIFY_CONSENT_LEGACY||v===SPOTIFY_CONSENT_LONG;
 const SPOTIFY_CALLBACK='https://jourstory.nl/?spotify=1';
 const SPOTIFY_SCOPE='user-read-playback-state';
-const SPOTIFY_TTL=4*86400000, SPOTIFY_POLL=90000;
+const SPOTIFY_DAY=86400000, SPOTIFY_TTL=4*SPOTIFY_DAY, SPOTIFY_AUTH_TTL=180*SPOTIFY_DAY, SPOTIFY_VALIDATION_TTL=SPOTIFY_DAY, SPOTIFY_POLL=90000;
 const spNow=()=>Date.now(),spEncoder=new TextEncoder(),spDecoder=new TextDecoder();
 const spFirst=(db,s,...p)=>db.prepare(s).bind(...p).first();
 const spRows=async(db,s,...p)=>(await db.prepare(s).bind(...p).all()).results||[];
@@ -47,7 +48,10 @@ async function spGlobalGate(db,env){
 async function spClear(db,id){await spRun(db,'DELETE FROM spotify_connections WHERE profile_id=?',id);await spRun(db,'DELETE FROM spotify_pending WHERE profile_id=?',id)}
 export async function spotifyDisconnect(env,profile){if(profile){await spFirst(env.DB,'SELECT pg_advisory_xact_lock(4921290004)');await spClear(env.DB,profile.id);}return spJson({ok:true})}
 export async function spotifyCleanup(env){
- const db=env.DB,t=spNow();
+ const db=env.DB;
+ // The same lock protects revocation, provider refresh and the direct SQL sweep.
+ await spFirst(db,'SELECT pg_advisory_xact_lock(4921290004)');
+ const t=spNow();
  await spRun(db,'DELETE FROM spotify_pending WHERE expires<=?',t);
  await spRun(db,'DELETE FROM spotify_connections WHERE expires<=?',t);
  await spRun(db,'UPDATE spotify_connections SET track_id=NULL,track_name=NULL,artist_name=NULL,explicit=false WHERE checked_at<? AND track_id IS NOT NULL',t-SPOTIFY_POLL);
@@ -55,6 +59,26 @@ export async function spotifyCleanup(env){
  const ids=spAllowlist(env);
  if(env.SPOTIFY_READY!=='1'||!ids.length){await spRun(db,'DELETE FROM spotify_connections');await spRun(db,'DELETE FROM spotify_pending');return}
  for(const row of await spRows(db,'SELECT profile_id FROM spotify_connections'))if(!ids.includes(row.profile_id))await spClear(db,row.profile_id);
+ // Do not collect playback in maintenance. Independently validate the
+ // provider refresh token only when due, including dormant connections.
+ // The SQL expiry sweep removes the lease even if this job cannot run.
+ if(!await spGlobalGate(db,env)||spBlocked(await spLimit(db),t)||!spotifyPilot(env,{id:ids[0]}))return;
+ const due=await spRows(db,`SELECT sc.* FROM spotify_connections sc JOIN profiles p ON p.id=sc.profile_id
+ WHERE sc.consent_version=? AND sc.authorization_expires>? AND sc.expires>? AND sc.next_validation<=?
+ AND p.privacy_paused_at IS NULL AND p.age_confirmed=1 AND p.accepted_version=(SELECT policy_version FROM signup_control WHERE slot=1)
+ AND NOT EXISTS(SELECT 1 FROM member_suspensions s WHERE s.profile_id=p.id)
+ ORDER BY sc.next_validation,sc.profile_id LIMIT 2`,SPOTIFY_CONSENT_LONG,t,t,t);
+ for(const row of due){
+  if(!ids.includes(row.profile_id)||spBlocked(await spLimit(db)))break;
+  // Bound maintenance attempts to once per day per user, clear even
+  // encrypted credentials on documented revocation. Failed checks never
+  // renew the four-day verification lease or the 180-day deadline.
+  await spRun(db,'UPDATE spotify_connections SET next_validation=? WHERE profile_id=?',spNow()+SPOTIFY_VALIDATION_TTL,row.profile_id);
+  try{
+   const creds=await spDecrypt(env,row.profile_id,row.token_cipher);
+   if(await spRefresh(env,db,row,creds))await spRateSuccess(db);
+  }catch{/* transient failure: existing lease remains, direct sweep expires it */}
+ }
 }
 const spLimit=db=>spFirst(db,'SELECT retry_at,manual_resume,rate_failures FROM spotify_limits WHERE slot=1');
 const spBlocked=(limit,t=spNow())=>!!(limit?.manual_resume||limit?.retry_at>t);
@@ -73,20 +97,37 @@ async function spRateSuccess(db){
 async function spUpdate(db,id,track,checked,next){
  await spRun(db,'UPDATE spotify_connections SET track_id=?,track_name=?,artist_name=?,explicit=?,checked_at=?,next_check=? WHERE profile_id=?',track?.track_id||null,track?.track_name||null,track?.artist_name||null,!!track?.explicit,checked,next,id)
 }
+async function spRefresh(env,db,row,previous){
+ const id=row.profile_id;
+ const response=await spToken(env,{grant_type:'refresh_token',refresh_token:previous.refresh});
+ if(response.status===429){await spBackoff(db,response);return null}
+ if(response.status===400||response.status===401||response.status===403){await spClear(db,id);return null}
+ if(!response.ok)throw Error('Temporary service error');
+ const creds=spTokenPayload(await response.json(),previous);
+ if(!creds){await spClear(db,id);return null}
+ const now=spNow();
+ if(row.expires<=now||row.authorization_expires!==null&&row.authorization_expires!==undefined&&row.authorization_expires<=now){
+  await spClear(db,id);return null;
+ }
+ if(row.consent_version===SPOTIFY_CONSENT_LONG){
+  // Renew only upon a successful refresh, never a playback read; the
+  // original provider authorization's absolute deadline cannot change.
+  if(!row.authorization_expires){await spClear(db,id);return null}
+  const lease=Math.min(Number(row.authorization_expires),now+SPOTIFY_TTL);
+  await spRun(db,'UPDATE spotify_connections SET token_cipher=?,expires=?,next_validation=? WHERE profile_id=?',await spEncrypt(env,id,creds),lease,now+SPOTIFY_VALIDATION_TTL,id);
+ }else await spRun(db,'UPDATE spotify_connections SET token_cipher=? WHERE profile_id=?',await spEncrypt(env,id,creds),id);
+ return creds;
+}
 async function spCurrent(env,db,row){
  const t=spNow(),id=row.profile_id;
- if(row.expires<=t||row.consent_version!==SPOTIFY_CONSENT){await spClear(db,id);return null}
+ if(row.expires<=t||!spConsentValid(row.consent_version)||(row.consent_version===SPOTIFY_CONSENT_LONG&&(!row.authorization_expires||row.authorization_expires<=t))){await spClear(db,id);return null}
  if(spBlocked(await spLimit(db),t))return null;
  if(row.next_check>t)return row.track_id&&row.checked_at+SPOTIFY_POLL>t?{track_id:row.track_id,track_name:row.track_name,artist_name:row.artist_name,explicit:row.explicit,checked_at:row.checked_at}:null;
  try{
   let creds=await spDecrypt(env,id,row.token_cipher);
   if(creds.expires<=t+30000){
-   const response=await spToken(env,{grant_type:'refresh_token',refresh_token:creds.refresh});
-   if(response.status===429){await spBackoff(db,response);await spUpdate(db,id,null,t,t+SPOTIFY_POLL);return null}
-   if(response.status===400||response.status===401||response.status===403){await spClear(db,id);return null}
-   if(!response.ok)throw Error('Temporary service error');
-   creds=spTokenPayload(await response.json(),creds);if(!creds){await spClear(db,id);return null}
-   await spRun(db,'UPDATE spotify_connections SET token_cipher=? WHERE profile_id=?',await spEncrypt(env,id,creds),id);
+   creds=await spRefresh(env,db,row,creds);
+   if(!creds){await spUpdate(db,id,null,t,t+SPOTIFY_POLL);return null}
   }
   const response=await spFetch(env,'https://api.spotify.com/v1/me/player',{headers:{authorization:'Bearer '+creds.access}});
   if(response.status===429){await spBackoff(db,response);await spUpdate(db,id,null,t,t+SPOTIFY_POLL);return null}
@@ -99,15 +140,15 @@ async function spCurrent(env,db,row){
  }catch{await spUpdate(db,id,null,t,t+SPOTIFY_POLL);return null}
 }
 export async function spotifyExport(env,profile){
- const row=await spFirst(env.DB,'SELECT consent_at,consent_version,expires,checked_at,track_id,track_name,artist_name FROM spotify_connections WHERE profile_id=?',profile.id);
- if(!row||row.expires<=spNow())return null;
- return {connected:true,consentAt:row.consent_at,consentVersion:row.consent_version,expires:row.expires,current:!spBlocked(await spLimit(env.DB))&&row.checked_at+SPOTIFY_POLL>spNow()&&row.track_id?{trackId:row.track_id,track:row.track_name,artist:row.artist_name}:null};
+ const row=await spFirst(env.DB,'SELECT consent_at,consent_version,expires,authorization_expires,checked_at,track_id,track_name,artist_name FROM spotify_connections WHERE profile_id=?',profile.id);
+ if(!row||row.expires<=spNow()||!spConsentValid(row.consent_version)||(row.consent_version===SPOTIFY_CONSENT_LONG&&(!row.authorization_expires||row.authorization_expires<=spNow())))return null;
+ return {connected:true,consentAt:row.consent_at,consentVersion:row.consent_version,expires:row.expires,authorizationExpires:row.authorization_expires||null,current:!spBlocked(await spLimit(env.DB))&&row.checked_at+SPOTIFY_POLL>spNow()&&row.track_id?{trackId:row.track_id,track:row.track_name,artist:row.artist_name}:null};
 }
 export async function spotifyRoute(request,env,profile,termsVersion){
  const db=env.DB,id=profile.id,path=new URL(request.url).pathname,method=request.method,t=spNow();
  if(!spotifyPilot(env,profile)||!await spGlobalGate(db,env))return spError('Listening activity is only for the approved small Spotify beta.',403);
  if(path==='/api/spotify/status'&&method==='GET'){
-  const own=await spotifyExport(env,profile);return spJson({connected:!!own,expires:own?.expires||null,consentVersion:SPOTIFY_CONSENT,temporarilyUnavailable:spBlocked(await spLimit(db))});
+  const own=await spotifyExport(env,profile);return spJson({connected:!!own,expires:own?.expires||null,authorizationExpires:own?.authorizationExpires||null,connectionConsentVersion:own?.consentVersion||null,consentVersion:SPOTIFY_CONSENT_LEGACY,longConsentVersion:SPOTIFY_CONSENT_LONG,temporarilyUnavailable:spBlocked(await spLimit(db))});
  }
  // For all mutations and live reads, serialize briefly so duplicated polls
  // cannot multiply provider requests or resurrect a withdrawn connection.
@@ -115,11 +156,12 @@ export async function spotifyRoute(request,env,profile,termsVersion){
  if((path==='/api/spotify/start'||path==='/api/spotify/finish')&&spBlocked(await spLimit(db),t))return spError('Spotify activity is temporarily unavailable.',429);
  if(path==='/api/spotify/start'&&method==='POST'){
   let d;try{d=await request.json()}catch{return spError('Invalid request.')}
-  if(d?.explicitConsent!==true||d.agreeSpotifyTerms!==true||d.version!==SPOTIFY_CONSENT)return spError('Review the optional sharing agreement first.');
-  const existing=await spFirst(db,'SELECT expires FROM spotify_connections WHERE profile_id=?',id);if(existing&&existing.expires>t)return spError('Disconnect first to change your Spotify connection.',409);
+  if(d?.explicitConsent!==true||d.agreeSpotifyTerms!==true||!spConsentValid(d.version)||d.version===SPOTIFY_CONSENT_LONG&&d.retainConnection!==true)return spError('Review the optional sharing agreement first.');
+  const consent=d.version;
+  const existing=await spFirst(db,'SELECT expires FROM spotify_connections WHERE profile_id=?',id);if(existing&&existing.expires>t)return spError('Disconnect first to change your Spotify connection.',409);if(existing)await spRun(db,'DELETE FROM spotify_connections WHERE profile_id=?',id);
   const old=await spFirst(db,'SELECT expires FROM spotify_pending WHERE profile_id=?',id);if(old&&old.expires-600000>t-30000)return spError('Wait a moment before reconnecting.',429);
   const state=spRandom(),verifier=spRandom();
-  await spRun(db,'INSERT INTO spotify_pending(profile_id,state_hash,verifier_cipher,expires) VALUES(?,?,?,?) ON CONFLICT(profile_id) DO UPDATE SET state_hash=EXCLUDED.state_hash,verifier_cipher=EXCLUDED.verifier_cipher,expires=EXCLUDED.expires',id,await spHash(state),await spEncrypt(env,id,verifier),t+600000);
+  await spRun(db,'INSERT INTO spotify_pending(profile_id,state_hash,verifier_cipher,expires,consent_version) VALUES(?,?,?,?,?) ON CONFLICT(profile_id) DO UPDATE SET state_hash=EXCLUDED.state_hash,verifier_cipher=EXCLUDED.verifier_cipher,expires=EXCLUDED.expires,consent_version=EXCLUDED.consent_version',id,await spHash(state),await spEncrypt(env,id,verifier),t+600000,consent);
   const url='https://accounts.spotify.com/authorize?'+new URLSearchParams({client_id:env.SPOTIFY_CLIENT_ID,response_type:'code',redirect_uri:SPOTIFY_CALLBACK,scope:SPOTIFY_SCOPE,state,code_challenge_method:'S256',code_challenge:await spHash(verifier)});
   return spJson({url});
  }
@@ -127,7 +169,7 @@ export async function spotifyRoute(request,env,profile,termsVersion){
   let d;try{d=await request.json()}catch{return spError('Invalid request.')}
   if(typeof d?.state!=='string'||!(/^[A-Za-z0-9_-]{43}$/.test(d.state))||typeof d.code!=='string'||!d.code||d.code.length>8192)return spError('Invalid Spotify response.');
   const pending=await spFirst(db,'SELECT * FROM spotify_pending WHERE profile_id=? AND expires>?',id,t);
-  if(!pending||pending.state_hash!==await spHash(d.state))return spError('Spotify connection expired or could not be verified.',403);
+  if(!pending||!spConsentValid(pending.consent_version)||pending.state_hash!==await spHash(d.state))return spError('Spotify connection expired or could not be verified.',403);
   await spRun(db,'DELETE FROM spotify_pending WHERE profile_id=?',id);
   try{
    const response=await spToken(env,{grant_type:'authorization_code',code:d.code,redirect_uri:SPOTIFY_CALLBACK,code_verifier:await spDecrypt(env,id,pending.verifier_cipher)});
@@ -141,12 +183,13 @@ export async function spotifyRoute(request,env,profile,termsVersion){
    if(!check.ok)return spError('This Spotify account is not authorized for the private beta.',403);
    const track=check.status===204?null:spotifyTrack(await check.json()),checked=spNow();
    await spRateSuccess(db);
-   await spRun(db,'INSERT INTO spotify_connections(profile_id,token_cipher,consent_version,consent_at,expires,checked_at,next_check,track_id,track_name,artist_name,explicit) VALUES(?,?,?,?,?,?,?,?,?,?,?)',id,await spEncrypt(env,id,creds),SPOTIFY_CONSENT,checked,checked+SPOTIFY_TTL,checked,checked+SPOTIFY_POLL,track?.track_id||null,track?.track_name||null,track?.artist_name||null,!!track?.explicit);
+   const long=pending.consent_version===SPOTIFY_CONSENT_LONG;
+   await spRun(db,'INSERT INTO spotify_connections(profile_id,token_cipher,consent_version,consent_at,expires,checked_at,next_check,track_id,track_name,artist_name,explicit,authorization_expires,next_validation) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',id,await spEncrypt(env,id,creds),pending.consent_version,checked,checked+SPOTIFY_TTL,checked,checked+SPOTIFY_POLL,track?.track_id||null,track?.track_name||null,track?.artist_name||null,!!track?.explicit,long?Number(pending.expires)-600000+SPOTIFY_AUTH_TTL:null,long?checked+SPOTIFY_VALIDATION_TTL:0);
    return spJson({connected:true});
   }catch{return spError('The Spotify connection could not be completed. Try again later.',503)}
  }
  if(path==='/api/spotify/live'&&method==='GET'){
-  const allow=spAllowlist(env),people=await spRows(db,`SELECT sc.*,p.handle,p.display_name,p.color,(p.avatar_key IS NOT NULL) AS has_avatar FROM spotify_connections sc JOIN profiles p ON p.id=sc.profile_id WHERE sc.expires>? AND sc.consent_version=? AND p.age_confirmed=1 AND p.accepted_version=? AND approved_viewer(?,p.id) AND approved_viewer(p.id,?) ORDER BY p.id`,t,SPOTIFY_CONSENT,termsVersion,id,id);
+  const allow=spAllowlist(env),people=await spRows(db,`SELECT sc.*,p.handle,p.display_name,p.color,(p.avatar_key IS NOT NULL) AS has_avatar FROM spotify_connections sc JOIN profiles p ON p.id=sc.profile_id WHERE sc.expires>? AND sc.consent_version IN (?,?) AND p.age_confirmed=1 AND p.accepted_version=? AND approved_viewer(?,p.id) AND approved_viewer(p.id,?) ORDER BY p.id`,t,SPOTIFY_CONSENT_LEGACY,SPOTIFY_CONSENT_LONG,termsVersion,id,id);
   const items=[];
   for(const person of people){if(!allow.includes(person.profile_id))continue;const track=await spCurrent(env,db,person);if(track)items.push({id:person.profile_id,handle:person.handle,display_name:person.display_name,color:person.color,has_avatar:person.has_avatar,...track})}
   const blocked=spBlocked(await spLimit(db));

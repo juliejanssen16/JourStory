@@ -1,7 +1,7 @@
 // Optional per-device Web Push. No names, message text, URLs to private objects,
 // tracking pixels or identifiers in the notification payload.
 const PUSH_CATEGORIES=['messages','comments','reactions','connections','edits'];
-const PUSH_CONSENT='2026-12-23-device-1',PUSH_DAY=86400000,PUSH_TTL=30*PUSH_DAY;
+const PUSH_CONSENT_LEGACY='2026-12-23-device-1',PUSH_CONSENT='2026-12-23-device-2',PUSH_DAY=86400000,PUSH_TTL=30*PUSH_DAY;
 const pushFirst=(db,s,...p)=>db.prepare(s).bind(...p).first();
 const pushRows=async(db,s,...p)=>(await db.prepare(s).bind(...p).all()).results||[];
 const pushRun=(db,s,...p)=>db.prepare(s).bind(...p).run();
@@ -49,7 +49,7 @@ async function pushCounts(db,id,terms,t=Date.now()){
 }
 export async function pushExport(env,profile){
  if(!profile)return [];
- return pushRows(env.DB,'SELECT id,categories,consent_version,consent_at,expires FROM push_devices WHERE profile_id=? AND expires>? ORDER BY consent_at DESC',profile.id,Date.now());
+ return pushRows(env.DB,'SELECT id,categories,consent_version,consent_at,expires FROM push_devices WHERE profile_id=? AND (expires IS NULL OR expires>?) ORDER BY consent_at DESC',profile.id,Date.now());
 }
 export async function pushWithdraw(request,env,profile){
  if(!profile)return pushError('No profile available.',404);
@@ -64,14 +64,14 @@ export async function pushRoute(request,env,profile,terms){
  const db=env.DB,id=profile.id,path=new URL(request.url).pathname,t=Date.now(),method=request.method;
  const available=pushReady(env)&&await pushGate(db,env);
  if(path==='/api/push/status'&&method==='GET'){
-  const devices=await pushRows(db,'SELECT id,endpoint_hash,categories,expires FROM push_devices WHERE profile_id=? AND expires>? ORDER BY consent_at DESC',id,t);
+  const devices=await pushRows(db,'SELECT id,endpoint_hash,categories,consent_version,expires FROM push_devices WHERE profile_id=? AND (expires IS NULL OR expires>?) ORDER BY consent_at DESC',id,t);
   return pushJson({available,publicKey:available?env.PUSH_PUBLIC_KEY:null,version:PUSH_CONSENT,devices,counts:await pushCounts(db,id,terms,t)});
  }
  if(!available)return pushError('Device notifications are not enabled yet.',503);
  if(path==='/api/push/test'&&method==='POST'){
   let d;try{d=await request.json()}catch{return pushError('Invalid request.')}
   if(!pushId(d.id))return pushError('Choose this device.');
-  const device=await pushFirst(db,'SELECT id,categories,last_sent,last_test,day_start,day_count FROM push_devices WHERE id=? AND profile_id=? AND expires>? FOR UPDATE',d.id,id,t);
+  const device=await pushFirst(db,'SELECT id,categories,last_sent,last_test,day_start,day_count FROM push_devices WHERE id=? AND profile_id=? AND (expires IS NULL OR expires>?) FOR UPDATE',d.id,id,t);
   if(!device)return pushError('Enable this device first.',404);
   if(device.last_test>t-60000||device.last_sent>t-10000||(device.day_start>t-PUSH_DAY&&device.day_count>=120))return pushError('Please wait a minute before testing again.',429);
   await pushRun(db,'UPDATE push_devices SET last_test=? WHERE id=?',t,device.id);
@@ -81,19 +81,23 @@ export async function pushRoute(request,env,profile,terms){
  }
  if(path==='/api/push/subscribe'&&method==='POST'){
   let d;try{d=await request.json()}catch{return pushError('Invalid request.')}
-  if(d?.consent!==true||d.version!==PUSH_CONSENT||!Array.isArray(d.categories)||!d.categories.length||d.categories.length>5||!d.categories.every(c=>PUSH_CATEGORIES.includes(c)))return pushError('Choose notification types and confirm permission.');
+  const persistent=d?.version===PUSH_CONSENT&&d.keepEnabled===true;
+  const legacy=d?.version===PUSH_CONSENT_LEGACY&&d.keepEnabled!==true;
+  if(d?.consent!==true||(!persistent&&!legacy)||!Array.isArray(d.categories)||!d.categories.length||d.categories.length>5||!d.categories.every(c=>PUSH_CATEGORIES.includes(c)))return pushError('Choose notification types, confirm the current permission and refresh JourStory if needed.');
   const sub=await pushSubscription(d.subscription);if(!sub)return pushError('This browser notification service is not supported.');
   const hash=await pushDigest(sub.endpoint),categories=[...new Set(d.categories)];
   await pushFirst(db,'SELECT pg_advisory_xact_lock(4921290005)');
   await pushRun(db,'DELETE FROM push_devices WHERE expires<=?',t);
-  const old=await pushFirst(db,'SELECT id,profile_id,last_sent,day_start,day_count FROM push_devices WHERE endpoint_hash=?',hash);
+  const old=await pushFirst(db,'SELECT id,profile_id,consent_version,last_sent,day_start,day_count FROM push_devices WHERE endpoint_hash=?',hash);
   if(old&&old.profile_id!==id)return pushError('This browser notification registration belongs to another account. Disable it in the browser first.',409);
+  // Old browser code must not silently change a registration with new consent.
+  if(old?.consent_version===PUSH_CONSENT&&!persistent)return pushError('Refresh JourStory before changing this device’s notification preferences.',409);
   const count=await pushFirst(db,'SELECT count(*) AS n FROM push_devices WHERE profile_id=?',id);
   if(!old&&Number(count.n)>=3)return pushError('You can enable up to three devices. Disable one first.',409);
   // One subscription per browser. Re-saving cannot reset abuse caps.
-  const device=old?.id||crypto.randomUUID();
-  await pushRun(db,`INSERT INTO push_devices(id,profile_id,endpoint_hash,subscription_cipher,categories,consent_version,consent_at,expires) VALUES(?,?,?,?,string_to_array(?::text, ','),?,?,?) ON CONFLICT(id) DO UPDATE SET subscription_cipher=EXCLUDED.subscription_cipher,categories=EXCLUDED.categories,consent_version=EXCLUDED.consent_version,consent_at=EXCLUDED.consent_at,expires=EXCLUDED.expires`,device,id,hash,await pushEncrypt(env,device,sub),categories.join(','),PUSH_CONSENT,t,t+PUSH_TTL);
-  return pushJson({id:device,expires:t+PUSH_TTL,categories});
+  const device=old?.id||crypto.randomUUID(),consentVersion=persistent?PUSH_CONSENT:PUSH_CONSENT_LEGACY,expires=persistent?null:t+PUSH_TTL;
+  await pushRun(db,`INSERT INTO push_devices(id,profile_id,endpoint_hash,subscription_cipher,categories,consent_version,consent_at,expires) VALUES(?,?,?,?,string_to_array(?::text, ','),?,?,?) ON CONFLICT(id) DO UPDATE SET subscription_cipher=EXCLUDED.subscription_cipher,categories=EXCLUDED.categories,consent_version=EXCLUDED.consent_version,consent_at=EXCLUDED.consent_at,expires=EXCLUDED.expires`,device,id,hash,await pushEncrypt(env,device,sub),categories.join(','),consentVersion,t,expires);
+  return pushJson({id:device,expires,consentVersion,categories});
  }
  return pushError('Not found.',404);
 }
@@ -124,7 +128,7 @@ export async function pushClaim(env,terms,testDevice=null){
  const out=[];
  for(const event of events){
   if(event.created<t-120000||!await pushEventVisible(db,event,terms,t))continue;
-  const devices=await pushRows(db,`SELECT id,profile_id,subscription_cipher FROM push_devices WHERE profile_id=? AND expires>? AND consent_at<=? AND consent_version=? AND ?=ANY(categories) AND (?<>'test' OR id=?) AND last_sent<=? AND (day_start<=? OR day_count<120) FOR UPDATE SKIP LOCKED`,event.target,t,event.created,PUSH_CONSENT,event.category,event.source,event.ref,t-10000,t-PUSH_DAY);
+  const devices=await pushRows(db,`SELECT id,profile_id,subscription_cipher FROM push_devices WHERE profile_id=? AND (expires IS NULL OR expires>?) AND consent_at<=? AND consent_version IN (?,?) AND ?=ANY(categories) AND (?<>'test' OR id=?) AND last_sent<=? AND (day_start<=? OR day_count<120) FOR UPDATE SKIP LOCKED`,event.target,t,event.created,PUSH_CONSENT_LEGACY,PUSH_CONSENT,event.category,event.source,event.ref,t-10000,t-PUSH_DAY);
   if(!devices.length)continue;
   const counts=await pushCounts(db,event.target,terms,t);
   const route=event.source==='message'||event.source==='dm-reaction'?'messages':event.source==='follow'?'connections':'activity';
