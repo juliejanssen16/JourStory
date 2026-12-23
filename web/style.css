@@ -224,3 +224,5 @@
 .group-author{font-size:.78rem;color:var(--rose-dark,#9e456e);display:block;overflow-wrap:anywhere}
 .group-chat summary{cursor:pointer;padding:9px}.group-chat .dm-tools{flex-wrap:wrap}
 @media(max-width:600px){.group-heading button{width:100%}.group-chat .dm-chat-head{flex-wrap:wrap}.group-chat .dm-tools{width:100%}.group-chat .dm-tools button{flex:1 1 130px}}
+
+.feed-live-label{font-size:.77rem;color:var(--muted);font-weight:500;white-space:nowrap}

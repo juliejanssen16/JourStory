@@ -95,7 +95,91 @@ function composer(){return '<section class="panel composer" id="composer"><form 
 function photoMarkup(){return '<div class="photo-preview"><img src="'+e(state.photo)+'" alt="Photo preview"><button type="button" class="icon-btn" data-action="remove-photo" aria-label="Remove photo">'+ico('close')+'</button></div><div class="field"><label for="alt">Describe the photo (alt text)</label><input id="alt" maxlength="220" placeholder="What’s in this photo?" value="'+e(state.alt)+'"></div>'}
 function postCard(p){return '<article class="panel post" id="post-'+e(p.id)+'" data-post-revision="'+Number(p.revision||1)+'"'+(p.author!==state.me?.id?' data-receipt-post="'+e(p.id)+'" data-receipt-revision="'+Number(p.revision||1)+'"':'')+'><div class="post-head"><button class="post-user" data-person="'+e(p.author)+'">'+avatar(p)+'<span class="person-info truncate"><strong>'+e(p.display_name)+'</strong><small>@'+e(p.handle)+'</small></span></button><time class="post-time" title="'+e(new Date(p.created).toLocaleString())+'">'+e(day(p.created))+'</time><button class="icon-btn" data-action="post-menu" data-id="'+e(p.id)+'" aria-label="Post options">'+ico('more')+'</button></div><div class="post-audience-line">'+audienceBadge(p)+postEditIndicator(p)+(p.author===state.me?.id?viewReceiptButton('post',p):'')+'</div>'+(p.body?'<div class="post-body">'+e(p.body)+'</div>':'')+(p.has_image?'<img loading="lazy" class="post-photo" data-action="photo-open" data-id="'+e(p.id)+'" tabindex="0" role="button" aria-label="Open photo: '+e(p.alt)+'" data-private-media="/media/'+e(p.id)+'" alt="'+e(p.alt)+'">':'')+(p.gif_id?gifMarkup(p.gif_id):'')+pollCard(p.poll,'post',p)+'<div class="post-actions"><button data-action="like" data-id="'+e(p.id)+'" data-revision="'+Number(p.revision||1)+'" data-active="'+(!p.liked)+'" aria-pressed="'+!!p.liked+'" class="'+(p.liked?'selected':'')+'" aria-label="'+(p.liked?'Unlike':'Like')+' post">'+ico('heart')+' '+p.likes+'</button><button data-action="comments" data-id="'+e(p.id)+'" aria-expanded="'+state.commentOpen.has(p.id)+'" aria-label="Comments">'+ico('message')+' '+p.comments+'</button><button class="save '+(p.saved?'selected':'')+'" data-action="save" data-id="'+e(p.id)+'" data-revision="'+Number(p.revision||1)+'" data-active="'+(!p.saved)+'" aria-pressed="'+!!p.saved+'" aria-label="'+(p.saved?'Remove bookmark':'Save post')+'">'+ico('bookmark')+'</button></div><div id="comments-'+e(p.id)+'"></div></article>'}
 function feedEmpty(){return state.mode==='following'?empty(ico('person'),'Your following feed is quiet','Discover members accepting follow requests, or search for a friend by exact username. Their posts appear once they approve.','<button class="secondary" data-view="explore">Find people</button>'):empty('✿','Your first post starts here','This is a new little community. Why not share the very first moment?','<div class="prompt-grid"><button data-prompt="A little thing that made me smile today: "><span>✿</span> A small joy</button><button data-prompt="Something I am working on: "><span>✎</span> A project update</button><button data-action="choose-photo"><span>▧</span> A photo from today</button></div>')}
-function feedView(){main.innerHTML=head('Your feed','A quieter way to keep up with people.','<span class="beta">PRIVATE BETA</span>')+welcome()+storyRail()+(state.spotifyPilot?spotifySection('mobile'):'')+'<p class="fineprint receipt-feed-note">Story and post view receipts: '+(state.me?.receipt_opt_in?'On':'Off · only opted-in views are recorded')+'. <button type="button" class="text-button" data-action="receipt-settings">Manage</button></p>'+composer()+'<div class="tabs" aria-label="Feed filter"><button data-mode="all" class="'+(state.mode==='all'?'active':'')+'">All visible · Latest</button><button data-mode="following" class="'+(state.mode==='following'?'active':'')+'">Following</button><button data-mode="global" class="'+(state.mode==='global'?'active':'')+'">Global</button></div><div class="feed-heading"><span>Newest posts first</span><button class="text-button" data-action="refresh">'+ico('refresh')+' Refresh</button></div>'+(state.posts.length?state.posts.map(postCard).join(''):feedEmpty())+(state.more?'<button class="secondary" data-action="more">Load older posts</button>':'');restoreComments();if((state.audience==='selected'&&state.audienceFollowers===null)||(state.audience==='circle'&&state.audienceCircles===null))loadAudienceFollowers();refreshReceiptObserver()}
+// Update the interactions on rendered Home cards, not the feed itself.
+let feedLiveStopSignal=null,feedLivePending=false,feedLiveGeneration=0,feedLiveBusy=false,feedLiveLast=0,feedLiveTimer=null,feedLiveDue=0,feedLiveConnected=false,feedLiveEpoch=0,feedLiveWrites=0,feedLiveScrollTimer=null;
+const feedLiveEligible=()=>state.view==='home'&&!!state.me&&!state.termsRequired&&!state.privacyPaused&&!state.suspension&&!state.communityPaused&&!document.hidden;
+function feedLiveStop(){
+ feedLiveGeneration++;feedLivePending=false;feedLiveBusy=false;feedLiveConnected=false;clearTimeout(feedLiveTimer);clearTimeout(feedLiveScrollTimer);feedLiveTimer=null;feedLiveDue=0;
+ if(feedLiveStopSignal){feedLiveStopSignal();feedLiveStopSignal=null}
+}
+function feedLiveSchedule(ms=0){
+ if(!feedLiveEligible())return;
+ const delay=Math.max(ms,2000-(Date.now()-feedLiveLast),0),due=Date.now()+delay;
+ if(feedLiveTimer&&feedLiveDue<=due)return;
+ clearTimeout(feedLiveTimer);feedLiveDue=due;feedLiveTimer=setTimeout(()=>{feedLiveTimer=null;feedLiveDue=0;void feedLivePoll()},delay);
+}
+function feedLiveStart(){
+ if(!feedLiveEligible())return;
+ feedLiveSchedule(500);
+ if(feedLiveStopSignal||feedLivePending||typeof JSAuth.subscribeFeedSignal!=='function')return;
+ const gen=feedLiveGeneration,actor=state.me.id;feedLivePending=true;
+ JSAuth.subscribeFeedSignal(()=>{if(gen===feedLiveGeneration&&state.me?.id===actor)feedLiveSchedule(350)},status=>{
+  if(gen!==feedLiveGeneration)return;feedLiveConnected=status==='SUBSCRIBED';if(feedLiveConnected)feedLiveSchedule(500);
+ }).then(stop=>{if(gen!==feedLiveGeneration||state.me?.id!==actor||!feedLiveEligible()){stop();return}feedLiveStopSignal=stop;}).catch(()=>{}).finally(()=>{if(gen===feedLiveGeneration)feedLivePending=false});
+}
+function feedLiveWriteStart(){feedLiveWrites++;feedLiveEpoch++;}
+function feedLiveWriteEnd(){feedLiveWrites=Math.max(0,feedLiveWrites-1);feedLiveEpoch++;feedLiveSchedule(500);}
+function feedLiveStale(card,id,unavailable=false){
+ if(!card?.isConnected)return;
+ // Do not display engagement for a revision different from the one on-screen.
+ // Privacy revocation is more important than retaining the original card.
+ state.commentOpen.delete(id);replyTargets.delete(id);
+ if(unavailable){card.innerHTML='<p class="notice-box">This post is no longer available. <button class="text-button" data-action="refresh">Refresh feed</button></p>';card.removeAttribute('data-post-revision');card.removeAttribute('data-receipt-post');state.posts=state.posts.filter(p=>p.id!==id);return}
+ if(card.dataset.liveStale==='true')return;
+ card.dataset.liveStale='true';
+ for(const b of card.querySelectorAll('.post-actions button'))b.disabled=true;
+ const actions=card.querySelector('.post-actions');if(actions){const note=document.createElement('p');note.className='notice-box';note.innerHTML='This post was edited. <button class="text-button" data-action="refresh">Refresh to review it</button>';actions.before(note)}
+ const box=document.getElementById('comments-'+id);if(box)box.innerHTML='';
+}
+function feedLiveApply(card,post,metric){
+ if(!card?.isConnected||!post)return;
+ if(!metric){feedLiveStale(card,post.id,true);return}
+ if(Number(metric.revision)!==Number(card.dataset.postRevision||1)){feedLiveStale(card,post.id);return}
+ if(card.dataset.liveStale==='true')return;
+ const like=card.querySelector('[data-action="like"]'),comments=card.querySelector('[data-action="comments"]');
+ if(!like?.disabled){
+  const n=Number(metric.likes)||0,active=!!metric.liked;
+  if(post.likes!==n||!!post.liked!==active){post.likes=n;post.liked=active;if(like){like.classList.toggle('selected',active);like.innerHTML=ico('heart')+' '+n;like.dataset.active=String(!active);like.setAttribute('aria-pressed',String(active));like.setAttribute('aria-label',active?'Unlike post':'Like post')}}
+ }
+ const count=Number(metric.comments)||0;if(post.comments!==count){post.comments=count;if(comments)comments.innerHTML=ico('message')+' '+count;}
+}
+function feedCommentMarkup(id,d){return (d.comments.length?threadMarkup(id,d.comments):'<p class="fineprint">No visible comments yet. Start a kind conversation.</p>')+(d.total>d.comments.length?'<p class="fineprint">Showing the first '+d.comments.length+' of '+d.total+' comments and replies.</p>':'')}
+function feedLiveThreadSafe(box,id){return !!box?.querySelector('.live-comment-list')&&!box.querySelector('.live-comment-list button:disabled,.live-comment-list .gif-picker:not([hidden]),.live-comment-list .emoji-picker:not([hidden])')&&!replyTargets.has(id)&&!box.querySelector('.live-comment-list')?.contains(document.activeElement)}
+async function feedLivePoll(){
+ if(!feedLiveEligible())return;
+ if(feedLiveBusy||feedLiveWrites||document.querySelector('#dialog[open],#cookie-dialog[open]')){feedLiveSchedule(3000);return}
+ const gen=feedLiveGeneration,actor=state.me.id,seq=state.seq,epoch=feedLiveEpoch;
+ const cards=[...main.querySelectorAll('.post[data-post-revision]')].filter(c=>{const r=c.getBoundingClientRect();return r.bottom>=-innerHeight&&r.top<=2*innerHeight&&c.dataset.liveStale!=='true'}).slice(0,50);
+ const pairs=cards.map(card=>({card,post:postById(card.id.slice(5))})).filter(x=>x.post);
+ const current=()=>gen===feedLiveGeneration&&state.me?.id===actor&&state.seq===seq&&feedLiveEpoch===epoch&&feedLiveEligible()&&!feedLiveWrites;
+ feedLiveBusy=true;feedLiveLast=Date.now();
+ try{
+  if(!pairs.length)return;
+  const d=await api('/feed/interactions','POST',{ids:pairs.map(x=>x.post.id)});if(!current())return;
+  const byId=new Map(d.items.map(x=>[x.id,x]));
+  for(const {card,post} of pairs){if(!current())return;feedLiveApply(card,post,byId.get(post.id))}
+  // Re-read open visible threads even if the count stays unchanged: a
+  // reaction or a comment replacement can change without altering totals.
+  const opened=pairs.filter(({card,post})=>card.dataset.liveStale!=='true'&&byId.has(post.id)&&state.commentOpen.has(post.id)).slice(0,5);
+  for(const {card,post} of opened){
+   const box=document.getElementById('comments-'+post.id);
+   if(!feedLiveThreadSafe(box,post.id))continue;
+   try{const thread=await api('/post/'+post.id+'/comments');if(!current()||!box?.isConnected||!state.commentOpen.has(post.id))return;
+    if(Number(thread.revision||1)!==Number(card.dataset.postRevision||1)){feedLiveStale(card,post.id);continue}
+    const fingerprint=JSON.stringify(thread.comments)+':'+thread.total;
+    if(box.dataset.liveFingerprint!==fingerprint&&feedLiveThreadSafe(box,post.id)){
+     // Keep the main comment composer, draft and input selection mounted.
+     box.querySelector('.live-comment-list').innerHTML=feedCommentMarkup(post.id,thread);box.dataset.liveFingerprint=fingerprint;
+    }
+   }catch{/* Next pass retries, manual comment controls remain usable. */}
+  }
+ }catch{/* Offline or unavailable: leave current cards untouched. */}
+ finally{if(gen===feedLiveGeneration){feedLiveBusy=false;feedLiveSchedule(feedLiveConnected?30000:15000)}}
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)feedLiveStop();else if(feedLiveEligible())feedLiveStart()});
+window.addEventListener?.('scroll',()=>{if(!feedLiveEligible())return;clearTimeout(feedLiveScrollTimer);feedLiveScrollTimer=setTimeout(()=>feedLiveSchedule(1000),300)},{passive:true});
+window.addEventListener?.('pagehide',feedLiveStop);
+function feedView(){main.innerHTML=head('Your feed','A quieter way to keep up with people.','<span class="beta">PRIVATE BETA</span>')+welcome()+storyRail()+(state.spotifyPilot?spotifySection('mobile'):'')+'<p class="fineprint receipt-feed-note">Story and post view receipts: '+(state.me?.receipt_opt_in?'On':'Off · only opted-in views are recorded')+'. <button type="button" class="text-button" data-action="receipt-settings">Manage</button></p>'+composer()+'<div class="tabs" aria-label="Feed filter"><button data-mode="all" class="'+(state.mode==='all'?'active':'')+'">All visible · Latest</button><button data-mode="following" class="'+(state.mode==='following'?'active':'')+'">Following</button><button data-mode="global" class="'+(state.mode==='global'?'active':'')+'">Global</button></div><div class="feed-heading"><span>Newest posts first <span class="feed-live-label">· Live interactions</span></span><button class="text-button" data-action="refresh">'+ico('refresh')+' Refresh</button></div>'+(state.posts.length?state.posts.map(postCard).join(''):feedEmpty())+(state.more?'<button class="secondary" data-action="more">Load older posts</button>':'');restoreComments();if((state.audience==='selected'&&state.audienceFollowers===null)||(state.audience==='circle'&&state.audienceCircles===null))loadAudienceFollowers();refreshReceiptObserver();feedLiveStart()}
 function peopleCard(u){return '<article class="panel person-card"><button class="person-link" data-person="'+e(u.id)+'">'+avatar(u)+'<span><strong>'+e(u.display_name)+'</strong><small>@'+e(u.handle)+'</small></span></button><p>'+e(u.private&&!u.discoverable?'Private profile · exact username match':u.bio||'Taking life one little story at a time.')+'</p>'+followButton(u)+'</article>'}
 function exploreView(){main.innerHTML=head('Discover','Meet members who are open to follow requests.')+'<section class="panel"><p>Discover profiles are visible only to signed-in beta members. Posts default to approved followers, unless the author explicitly chooses another audience. Stories remain private.</p><button class="secondary" data-action="discoverability" aria-pressed="'+String(!!state.me.discoverable)+'">'+(state.me.discoverable?'Hide my profile from Discover':'Make my profile discoverable')+'</button></section>'+'<form class="search-form" id="search-form"><input class="search-input" name="q" placeholder="Search names, usernames or your circle" value="'+e(state.query)+'" aria-label="Search"><button class="primary">'+ico('search')+' Search</button></form><h2 class="side-title">People</h2>'+(state.people.length?'<div class="people">'+state.people.map(peopleCard).join('')+'</div>':empty(ico('search'),'No people found',state.query?'Try another search.':'No members are listed yet. Turn on discovery in Settings, or search for a private profile by exact username.'))+(state.query?'<h2 class="side-title">Matching posts</h2>'+(state.posts.length?state.posts.map(postCard).join(''):empty(ico('message'),'No matching posts','Try a different search term.')):'')}
 const defaultProfileGradient=['#f6d5e5','#f4e3ea','#e0d9f6'];
@@ -224,7 +308,7 @@ let activityRequest=0;
 function applyActivitySnapshot(notices){state.unread=notices.filter(n=>!n.seen).length;nav();if(typeof pushRefresh==='function')pushRefresh(true);}
 async function refreshActivityBadge(){const actor=state.me?.id,token=++activityRequest;try{const d=await api('/activity');if(token===activityRequest&&actor&&actor===state.me?.id)applyActivitySnapshot(d.notices)}catch{}}
 async function loadActivity(seq){const actor=state.me?.id,token=++activityRequest,isCurrent=()=>token===activityRequest&&actor&&actor===state.me?.id;const d=await api('/activity');if(!isCurrent()||seq!==state.seq)return;applyActivitySnapshot(d.notices);activityView(d.notices);const ids=d.notices.filter(n=>!n.seen).map(n=>n.id);if(!ids.length)return;try{const r=await api('/activity/read','POST',{ids});if(!isCurrent())return;applyActivitySnapshot(r.notices);if(seq===state.seq)activityView(r.notices)}catch(error){if(isCurrent()&&seq===state.seq)toast(error.message||'Could not mark activity as read. Try again.')}}
-async function loadView({quiet=false}={}){statusStop();if(state.suspension){suspensionView();return;}if(state.privacyPaused){privacyPauseView();return;}if(state.communityPaused){communityPauseView();return;}
+async function loadView({quiet=false}={}){statusStop();if(!feedLiveEligible())feedLiveStop();if(state.suspension){suspensionView();return;}if(state.privacyPaused){privacyPauseView();return;}if(state.communityPaused){communityPauseView();return;}
  if(!state.me){onboarding();return}
  if(state.termsRequired){nav();right();legalGate();return}
  const seq=++state.seq;nav();if(!quiet)loading();
@@ -243,7 +327,7 @@ async function loadView({quiet=false}={}){statusStop();if(state.suspension){susp
   else{state.view='home';return loadView()}
  }catch(error){if(seq===state.seq)main.innerHTML=empty('♡','Couldn’t open this page',error.message,'<button class="secondary" data-action="refresh">Try again</button>')}finally{if(seq===state.seq){if(typeof refreshReceiptObserver==='function')refreshReceiptObserver();if(state.spotifyPilot){paintSpotify();refreshSpotify()}}}
 }
-function go(view,extra){dismiss();receiptReset();if(view==='messages')groupReset();if(state.view==='messages'){if(view!=='messages')dmLeave();else if(dmPeerId!==(extra||null))dmStopTyping()}state.view=view;dmPeerId=view==='messages'?(extra||null):null;state.person=view==='person'?extra:null;state.post=view==='post'?extra:null;state.commentOpen.clear();if(view==='explore')state.query='';history.replaceState(null,'','#'+(view==='person'||view==='post'||(view==='messages'&&extra)?view+'/'+extra:view));loadView();window.scrollTo({top:0,behavior:'instant'})}
+function go(view,extra){feedLiveStop();dismiss();receiptReset();if(view==='messages')groupReset();if(state.view==='messages'){if(view!=='messages')dmLeave();else if(dmPeerId!==(extra||null))dmStopTyping()}state.view=view;dmPeerId=view==='messages'?(extra||null):null;state.person=view==='person'?extra:null;state.post=view==='post'?extra:null;state.commentOpen.clear();if(view==='explore')state.query='';history.replaceState(null,'','#'+(view==='person'||view==='post'||(view==='messages'&&extra)?view+'/'+extra:view));loadView();window.scrollTo({top:0,behavior:'instant'})}
 function postById(id){return state.posts.find(x=>x.id===id)}
 const commentEmojis=[['❤️','Love'],['👍','Like'],['🥰','Care'],['😊','Smile'],['😂','Laugh'],['😮','Wow'],['😢','Sad']];
 function commentReactionButtons(id,reactions=[]){
@@ -272,7 +356,7 @@ async function showComments(id){
  const box=document.getElementById('comments-'+id);if(!box)return;
  box.innerHTML='<div class="comments"><p class="fineprint">Loading comments…</p></div>';
  try{const d=await api('/post/'+id+'/comments');if(!state.commentOpen.has(id)||!box.isConnected)return;if(Number(d.revision||1)!==Number(box.closest('[data-post-revision]')?.dataset.postRevision||1)){box.innerHTML='<p class="notice-box">This post was edited. <button class="text-button" data-action="refresh">Refresh the post</button></p>';return;}
-  box.innerHTML='<div class="comments">'+(d.comments.length?threadMarkup(id,d.comments):'<p class="fineprint">No visible comments yet. Start a kind conversation.</p>')+(d.total>d.comments.length?'<p class="fineprint">Showing the first '+d.comments.length+' of '+d.total+' comments and replies.</p>':'')+commentForm(id)+'</div>';
+  box.innerHTML='<div class="comments"><div class="live-comment-list">'+feedCommentMarkup(id,d)+'</div>'+commentForm(id)+'</div>';box.dataset.liveFingerprint=JSON.stringify(d.comments)+':'+d.total;
   if(Number.isFinite(d.total)){const post=postById(id);if(post)post.comments=d.total;const b=document.querySelector('[data-action="comments"][data-id="'+id+'"]');if(b)b.innerHTML=ico('message')+' '+d.total;}
   if(pendingReplyFocus){const target=document.getElementById('comment-'+pendingReplyFocus);pendingReplyFocus=null;if(target){target.focus({preventScroll:true});target.scrollIntoView({block:'center',behavior:'smooth'});}}
  }catch(error){box.innerHTML='<p class="comments error-text">'+e(error.message)+'</p>'}
@@ -341,6 +425,7 @@ document.addEventListener('change',ev=>{if(syncPollFields(ev.target))return;
 document.addEventListener('click',async ev=>{
  // Feed mode belongs to buttons, not auth forms with a data-mode attribute.
  const b=ev.target.closest('[data-view],[data-action],[data-person],[data-post],button[data-mode],[data-prompt]');if(!b)return;ev.preventDefault();
+ const liveWrite=state.view==='home'&&['like','comment-react','delete-comment','edit-post','delete-post'].includes(b.dataset.action);if(liveWrite)feedLiveWriteStart();
  try{
  if(b.dataset.view){if(state.me)go(b.dataset.view);else onboarding();return}if(b.dataset.person){go('person',b.dataset.person);return}if(b.dataset.post){pendingReplyFocus=b.dataset.commentid||null;go('post',b.dataset.post);return}if(b.dataset.mode){state.mode=b.dataset.mode;loadView();return}if(b.dataset.prompt){state.draft=b.dataset.prompt;$('#draft').value=state.draft;$('#counter').textContent=state.draft.length+' / 1,800';composerFocus();return}
  const a=b.dataset.action,id=b.dataset.id;if(state.me&&state.termsRequired&&!state.suspension&&!state.privacyPaused&&!['close','delete-account','relationship-withdraw','receipt-withdraw','status-withdraw'].includes(a)){legalGate();return}
@@ -419,11 +504,12 @@ document.addEventListener('click',async ev=>{
  if(a==='moderate'){moderationDecision(id,b.dataset.value);return}
  if(a==='delete-account'){dialog('Delete your JourStory account','<p>This cannot be undone. Your posts, photos, comments, profile and interactions will be removed. Type DELETE to confirm.</p><form id="delete-account-form"><div class="field"><label for="delete-confirm">Type DELETE</label><input id="delete-confirm" name="confirm" required autocomplete="off"></div><p class="error-text" id="dialog-error"></p><div class="dialog-actions"><button type="button" data-action="close" class="secondary">Cancel</button><button class="danger-button" type="submit">Delete my account</button></div></form>');return}
  if(a==='photo-open'){const p=postById(id);dialog('Photo','<img class="post-photo" data-private-media="/media/'+e(id)+'" alt="'+e(p?.alt||'')+'"><p class="fineprint">'+e(p?.alt||'')+'</p>');return}
- }catch(error){b.disabled=false;toast(error.message)}
+ }catch(error){b.disabled=false;toast(error.message)}finally{if(liveWrite)feedLiveWriteEnd()}
 });
 document.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&ev.target.matches('.post-photo[role=button]'))ev.target.click()});
 document.addEventListener('submit',async ev=>{
  const f=ev.target;ev.preventDefault();const button=f.querySelector('button[type=submit],button:not([type])');if(button)button.disabled=true;
+ const liveWrite=state.view==='home'&&!!f.dataset.comment;if(liveWrite)feedLiveWriteStart();
  try{
   if(f.id==='connection-request-form'){await api('/follow/'+f.dataset.id,'POST',{active:true,code:new FormData(f).get('code')});dismiss();toast('Follow request sent.');await loadView({quiet:true});refreshRight();}
   else if(f.id==='relationship-owner-form'){const d=Object.fromEntries(new FormData(f));await api('/relationships/owner','POST',{active:true,reviewed:!!d.reviewed,providers:!!d.providers,monitoring:!!d.monitoring});toast('Relationship profiles enabled.');await relationshipDialog()}
@@ -443,7 +529,7 @@ document.addEventListener('submit',async ev=>{
   else if(f.id==='search-form'){state.query=new FormData(f).get('q');loadView({quiet:true})}
   else if(f.id==='report-form'){const d=Object.fromEntries(new FormData(f));await api('/report','POST',{type:f.dataset.type,target:f.dataset.id,reason:d.reason+(d.detail?' — '+d.detail:'')});dismiss();toast('Report submitted privately. Thank you.')}
   else if(f.id==='delete-account-form'){const erased=await api('/account','DELETE',{confirm:new FormData(f).get('confirm')});await pushClearLocal();pushResetUI();dismiss();state.me=null;state.termsRequired=true;state.stories=[];state.storiesLoaded=false;storiesRequest++;clearTimeout(storyTimer);state.admin=false;state.draft='';state.photo=null;state.alt='';toast(erased.authDeleted?'Your profile and login account have been deleted.':'Your profile was erased. Contact jourhelp@icloud.com for help deleting your login account.');await JSAuth.signOut()}
- }catch(error){const box=f.querySelector('.error-text');if(box)box.textContent=error.message;else toast(error.message)}finally{if(button)button.disabled=false}
+ }catch(error){const box=f.querySelector('.error-text');if(box)box.textContent=error.message;else toast(error.message)}finally{if(button)button.disabled=false;if(liveWrite)feedLiveWriteEnd()}
 });
-async function init(){initCookieStorage();try{await JSAuth.ready();if(JSAuth.recovering()){recoveryDialog();}const r=await api('/me');state.signedIn=r.signedIn;state.registrationOpen=r.registrationOpen;if(state.me?.id!==r.profile?.id){resetAudience();pushResetUI();}state.me=r.profile;state.spotifyPilot=!!r.spotifyPilot;state.admin=r.admin;state.termsRequired=r.termsRequired;state.termsVersion=r.termsVersion;state.suspension=r.suspension||null;state.privacyPaused=!!r.privacyPaused;state.communityPaused=!!r.communityPaused;nav();if(state.suspension){pushResetUI();suspensionView();return;}if(state.privacyPaused){pushResetUI();privacyPauseView();return;}if(state.communityPaused){pushResetUI();communityPauseView();return;}if(!state.me){pushResetUI();onboarding();return}if(state.termsRequired){legalGate();right();pushResetUI();return}startPushRefresh();pushRefresh(true);if(typeof spotifyCompleteRedirect==='function')await spotifyCompleteRedirect();if(state.spotifyPilot)startSpotifyRefresh();let hash=location.hash.slice(1).split('/');if(hash[0]==='messages'&&/^[a-f0-9-]{36}$/.test(hash[1]||'')){state.view='messages';dmPeerId=hash[1]}else if(['home','explore','activity','connections','saved','profile','settings','moderation','messages','edit-reviews'].includes(hash[0]))state.view=hash[0];else if(['person','post'].includes(hash[0])&&/^[a-f0-9-]{36}$/.test(hash[1]||'')){state.view=hash[0];state[hash[0]]=hash[1]}await loadView();refreshRight();if(state.view!=='activity')await refreshActivityBadge()}catch(error){main.innerHTML=empty('♡','JourStory needs a moment',error.message,'<button class="secondary" data-action="refresh">Try again</button>');nav()}}
+async function init(){feedLiveStop();initCookieStorage();try{await JSAuth.ready();if(JSAuth.recovering()){recoveryDialog();}const r=await api('/me');state.signedIn=r.signedIn;state.registrationOpen=r.registrationOpen;if(state.me?.id!==r.profile?.id){resetAudience();pushResetUI();}state.me=r.profile;state.spotifyPilot=!!r.spotifyPilot;state.admin=r.admin;state.termsRequired=r.termsRequired;state.termsVersion=r.termsVersion;state.suspension=r.suspension||null;state.privacyPaused=!!r.privacyPaused;state.communityPaused=!!r.communityPaused;nav();if(state.suspension){pushResetUI();suspensionView();return;}if(state.privacyPaused){pushResetUI();privacyPauseView();return;}if(state.communityPaused){pushResetUI();communityPauseView();return;}if(!state.me){pushResetUI();onboarding();return}if(state.termsRequired){legalGate();right();pushResetUI();return}startPushRefresh();pushRefresh(true);if(typeof spotifyCompleteRedirect==='function')await spotifyCompleteRedirect();if(state.spotifyPilot)startSpotifyRefresh();let hash=location.hash.slice(1).split('/');if(hash[0]==='messages'&&/^[a-f0-9-]{36}$/.test(hash[1]||'')){state.view='messages';dmPeerId=hash[1]}else if(['home','explore','activity','connections','saved','profile','settings','moderation','messages','edit-reviews'].includes(hash[0]))state.view=hash[0];else if(['person','post'].includes(hash[0])&&/^[a-f0-9-]{36}$/.test(hash[1]||'')){state.view=hash[0];state[hash[0]]=hash[1]}await loadView();refreshRight();if(state.view!=='activity')await refreshActivityBadge()}catch(error){main.innerHTML=empty('♡','JourStory needs a moment',error.message,'<button class="secondary" data-action="refresh">Try again</button>');nav()}}
 init();

@@ -80,7 +80,7 @@ Deno.serve(async(request:Request)=>{
    const instant=available&&cfg("JOURSTORY_INSTANT_AVAILABLE")==="1"&&g?.mode==="public"&&g?.instant_reviewed&&g?.controller_reviewed_at!=null&&g?.controller_review_version===g?.policy_version;
    return out(origin,200,{registrationOpen:!!(instant||(available&&g?.mode==="invite")),emailRegistration:cfg("JOURSTORY_EMAIL_REGISTRATION")==="1",googleReady:false,inviteOnly:!instant});
   }
-  const dmTopics=new Set<string>();
+  const dmTopics=new Set<string>(),feedTopics=new Set<string>();
   const result=await sql.begin(async(tx)=>{
    await tx.unsafe("SET LOCAL search_path TO jourstory, public");
    const db=pgAdapter(tx);
@@ -90,7 +90,7 @@ Deno.serve(async(request:Request)=>{
    const isInviteMode=pilotAvailable&&!g?.community_paused&&!monitorExpired&&g?.mode==="invite"&&!(g.max_accounts>25&&(!g.safety_checked_at||g.safety_checked_at<=Date.now()-86400000));
    const isInstantMode=pilotAvailable&&instantAvailable&&!g?.community_paused&&!monitorExpired&&g?.mode==="public"&&g?.instant_reviewed&&g?.controller_reviewed_at!=null&&g?.controller_review_version===g?.policy_version;
    const hasInvite=!identity||!!(await tx`SELECT 1 FROM jourstory.signup_invites WHERE email=lower(${identity.email}) AND expires_at>now() LIMIT 1`)[0];
-   const env={...pushEnv,SPOTIFY_READY:cfg("JOURSTORY_SPOTIFY_READY"),SPOTIFY_CLIENT_ID:cfg("JOURSTORY_SPOTIFY_CLIENT_ID"),SPOTIFY_TOKEN_KEY:cfg("JOURSTORY_SPOTIFY_TOKEN_KEY"),SPOTIFY_PILOT_IDS:cfg("JOURSTORY_SPOTIFY_PILOT_IDS"),DB:db,BUCKET:storageAdapter(service,db),LEGAL:legal,OWNER_EMAIL:cfg("JOURSTORY_OWNER_EMAIL"),ALLOWED_ORIGINS:origins,JOURSTORY_OPEN_REGISTRATION:(isInstantMode||(isInviteMode&&hasInvite))?"1":"0",JOURSTORY_PILOT_AVAILABLE:pilotAvailable,JOURSTORY_INSTANT_AVAILABLE:instantAvailable,JOURSTORY_COMMUNITY_PAUSED:!!g?.community_paused||monitorExpired,JOURSTORY_VISITOR_NOTICES:cfg("JOURSTORY_VISITOR_NOTICES"),CRON_AUTHORIZED:cron,DM_SIGNAL:(account:string)=>{if(/^[a-f0-9-]{36}$/.test(account))dmTopics.add("jourstory-inbox:"+account)}};
+   const env={...pushEnv,SPOTIFY_READY:cfg("JOURSTORY_SPOTIFY_READY"),SPOTIFY_CLIENT_ID:cfg("JOURSTORY_SPOTIFY_CLIENT_ID"),SPOTIFY_TOKEN_KEY:cfg("JOURSTORY_SPOTIFY_TOKEN_KEY"),SPOTIFY_PILOT_IDS:cfg("JOURSTORY_SPOTIFY_PILOT_IDS"),DB:db,BUCKET:storageAdapter(service,db),LEGAL:legal,OWNER_EMAIL:cfg("JOURSTORY_OWNER_EMAIL"),ALLOWED_ORIGINS:origins,JOURSTORY_OPEN_REGISTRATION:(isInstantMode||(isInviteMode&&hasInvite))?"1":"0",JOURSTORY_PILOT_AVAILABLE:pilotAvailable,JOURSTORY_INSTANT_AVAILABLE:instantAvailable,JOURSTORY_COMMUNITY_PAUSED:!!g?.community_paused||monitorExpired,JOURSTORY_VISITOR_NOTICES:cfg("JOURSTORY_VISITOR_NOTICES"),CRON_AUTHORIZED:cron,DM_SIGNAL:(account:string)=>{if(/^[a-f0-9-]{36}$/.test(account))dmTopics.add("jourstory-inbox:"+account)},FEED_SIGNAL:(account:string)=>{if(/^[a-f0-9-]{36}$/.test(account))feedTopics.add("jourstory-feed:"+account)}};
    return await handler(req,env,identity);
   });
   if(result.ok&&request.method==="POST"&&path==="/api/push/test"&&pushReady(pushEnv)){
@@ -115,6 +115,14 @@ Deno.serve(async(request:Request)=>{
     }catch{/* Clients continue polling if realtime delivery is unavailable. */}
    }));
    const runtime=(globalThis as any).EdgeRuntime;if(runtime?.waitUntil)runtime.waitUntil(signalTask);else void signalTask;
+  }
+  // One bounded private broadcast batch, after commit. No post, actor or
+  // interaction information is in the notification payload.
+  if(result.ok&&feedTopics.size){
+   const send=async()=>{try{const messages=[...feedTopics].slice(0,100).map(topic=>({topic,event:"feed-refresh",payload:{},private:true}));
+    for(let i=0;i<messages.length;i+=25){await fetch(url+"/realtime/v1/api/broadcast",{method:"POST",headers:{"apikey":key,"Content-Type":"application/json"},body:JSON.stringify({messages:messages.slice(i,i+25)}),signal:AbortSignal.timeout(2500)})}
+   }catch{/* Foreground polling provides the fallback. */}};
+   const runtime=(globalThis as any).EdgeRuntime;if(runtime?.waitUntil)runtime.waitUntil(send());else void send();
   }
   // Only after the database transaction has committed, erase the corresponding authentication account.
   if(path==="/api/account"&&request.method==="DELETE"&&result.ok&&identity){

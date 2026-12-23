@@ -42,7 +42,14 @@ async function subscribeDmSignal(onChange,onStatus){
  channel.on('broadcast',{event:'dm-refresh'},()=>onChange()).subscribe(status=>onStatus(status));
  return ()=>{void auth.removeChannel(channel);};
 }
-window.JSAuth={api,ready,media,refreshPrivateMedia,config:()=>config,recovering:()=>recovering,clearMedia,subscribeDmSignal,
+async function subscribeFeedSignal(onChange,onStatus){
+ const {data,error}=await auth.auth.getSession();if(error||!data.session?.user?.id)throw Error('Sign in to receive live interactions.');
+ await auth.realtime.setAuth(data.session.access_token);
+ const channel=auth.channel('jourstory-feed:'+data.session.user.id,{config:{private:true}});
+ channel.on('broadcast',{event:'feed-refresh'},()=>onChange()).subscribe(status=>onStatus(status));
+ return ()=>{void auth.removeChannel(channel);};
+}
+window.JSAuth={api,ready,media,refreshPrivateMedia,config:()=>config,recovering:()=>recovering,clearMedia,subscribeDmSignal,subscribeFeedSignal,
  async signIn(email,password,remember=false){authStorage.temporary();const {data,error}=await auth.auth.signInWithPassword({email,password});providerError(error);if(!data?.session)throw Error('No sign-in session was returned. Please try again.');return {remembered:remember===true&&authStorage.remember()};},
  remembered:()=>authStorage.remembered(),
  async signUp(email,password,policy){if(!config.registrationOpen||!config.emailRegistration)throw Error('Email registration is not available yet.');if(!policy?.ageConfirmed||!policy.acceptTerms||!policy.privacyAcknowledged||!policy.version)throw Error('Please review and check all three boxes.');const {data,error}=await auth.auth.signUp({email,password,options:{emailRedirectTo:currentUrl(),data:{jourstory_age_confirmed:true,jourstory_terms_accepted:true,jourstory_privacy_acknowledged:true,jourstory_policy_version:policy.version}}});providerError(error);return !!data.session},

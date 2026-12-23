@@ -172,6 +172,26 @@ async function pollReportEvidence(db,report,id){
  await run(db,'INSERT INTO poll_report_evidence(report,content,expires) VALUES(?,?,?)',report,'Poll: '+p.question+'\nOptions: '+options.map(o=>o.label).join(' | '),now()+30*DAY);
 }
 async function pollModerationRows(db,reports){if(!reports.length)return reports;const ids=reports.map(x=>x.id),evidence=await rows(db,'SELECT report,content FROM poll_report_evidence WHERE report IN ('+ids.map(()=>'?').join(',')+') AND expires>?',...ids,now());const byId=new Map(evidence.map(x=>[x.report,x.content]));return reports.map(r=>byId.has(r.id)?{...r,content:(r.content||'')+'\n'+byId.get(r.id)}:r);}
+// Private, content-free invalidation; only members entitled to see the interaction
+// receive a refresh hint. No post IDs, actor information or interaction values
+// travel on the realtime channel. The authenticated endpoint supplies totals.
+async function feedSignal(env,post,actor,comment=null){
+ if(!env.FEED_SIGNAL)return;
+ const db=env.DB;
+ const viewers=await rows(db,`SELECT p.auth_id FROM profiles p JOIN signup_control g ON g.slot=1
+ WHERE p.id<>? AND p.age_confirmed=1 AND p.accepted_version=g.policy_version
+ AND member_visible(p.id,p.id) AND post_visible(p.id,?) AND post_comment_visible(p.id,?,?)
+ AND (?::text IS NULL OR comment_thread_visible(p.id,?,(SELECT author FROM posts WHERE id=?))) LIMIT 100`,actor,post,actor,post,comment,comment,post);
+ for(const v of viewers)env.FEED_SIGNAL(v.auth_id);
+}
+async function feedInteractionRows(db,viewer,ids){
+ if(!ids.length)return [];
+ return rows(db,`SELECT p.id,p.revision,
+ (SELECT count(*) FROM likes l WHERE l.post=p.id AND post_comment_visible(?,l.actor,p.id)) AS likes,
+ (SELECT count(*) FROM comments c WHERE c.post=p.id AND c.hidden=0 AND comment_thread_visible(?,c.id,p.author)) AS comments,
+ EXISTS(SELECT 1 FROM likes l WHERE l.post=p.id AND l.actor=?) AS liked
+ FROM posts p WHERE p.id IN (${ids.map(()=>'?').join(',')}) AND post_visible(?,p.id)`,viewer,viewer,viewer,...ids,viewer);
+}
 async function postRows(db,me,where='',args=[],offset=0){
  const result=await rows(db,`SELECT p.id,p.author,p.body,p.alt,p.created,p.audience,p.gif_id,p.revision,p.edited_at,EXISTS(SELECT 1 FROM post_edit_reviews er WHERE er.post=p.id AND er.actor=? AND er.expires>?) AS edit_review_pending,CASE WHEN p.author=? THEN (SELECT count(*) FROM post_view_receipts r JOIN profiles v ON v.id=r.viewer WHERE r.post=p.id AND r.viewed_at>? AND v.receipt_consent_at IS NOT NULL AND v.receipt_consent_version=? AND v.age_confirmed=1 AND v.accepted_version=(SELECT policy_version FROM signup_control WHERE slot=1) AND member_visible(p.author,r.viewer) AND post_visible(r.viewer,p.id)) ELSE NULL END AS view_count,CASE WHEN p.image_key IS NULL THEN 0 ELSE 1 END AS has_image,
    u.id AS user_id,u.handle,
@@ -619,6 +639,12 @@ export async function handler(request,env,identity=null){
   const object=await env.BUCKET.get(post.image_key);if(!object)return err('Not found.',404);
   return new Response(object.body,{headers:{...headers,'content-type':object.httpMetadata?.contentType||'application/octet-stream','content-disposition':'inline','cache-control':'private, no-store'}});
  }
+ if(path==='/api/feed/interactions'&&method==='POST'){
+  const d=await body(request),ids=d.ids;
+  if(!Array.isArray(ids)||ids.length>50||!ids.every(validId)||new Set(ids).size!==ids.length)return err('Choose up to 50 existing posts.');
+  // No new posts, content or other members' identity is returned.
+  return json({items:await feedInteractionRows(db,id,ids)});
+ }
  if(path==='/api/feed'&&method==='GET'){
   const mode=url.searchParams.get('mode')||'all', offset=Math.max(0,Math.min(500,Number(url.searchParams.get('offset'))||0));
   const spec=mode==='following'?['AND (p.author=? OR EXISTS(SELECT 1 FROM following f WHERE f.actor=? AND f.target=p.author))',[id,id]]:mode==='saved'?['AND EXISTS(SELECT 1 FROM bookmarks b WHERE b.actor=? AND b.post=p.id)',[id]]:mode==='global'?["AND p.audience='global'",[]]:['',[]];
@@ -750,7 +776,7 @@ export async function handler(request,env,identity=null){
   if(!act&&method==='DELETE'){if(post.author!==id)return err('You can delete only your own stories.',403);await run(db,'DELETE FROM posts WHERE id=? AND author=?',postId,id);return json({ok:true})}
   if((act==='like'||act==='save')&&method==='POST'){
    const d=await body(request);if(typeof d.active!=='boolean')return err('Invalid action.');if(!postRevisionMatches(post,d.revision))return err('This post was edited. Refresh and review it first.',409);if(await pendingPostReview(db,postId,id,act==='like'?'like':'save'))return err('Review your earlier interaction under Activity → Post edit approvals.',409);if(d.active&&await limited(db,id,'reaction',40))return err('Please slow down your interactions.',429);
-   if(act==='like'){if(d.active){const r=await run(db,'INSERT OR IGNORE INTO likes(post,actor,created) VALUES(?,?,?)',postId,id,now());if(r.meta?.changes)await notice(db,post.author,id,'like',postId)}else await run(db,'DELETE FROM likes WHERE post=? AND actor=?',postId,id)}
+   if(act==='like'){if(d.active){const r=await run(db,'INSERT OR IGNORE INTO likes(post,actor,created) VALUES(?,?,?)',postId,id,now());if(r.meta?.changes){await notice(db,post.author,id,'like',postId);await feedSignal(env,postId,id)}}else{const r=await run(db,'DELETE FROM likes WHERE post=? AND actor=?',postId,id);if(r.meta?.changes)await feedSignal(env,postId,id)}}
    else {if(d.active)await run(db,'INSERT OR IGNORE INTO bookmarks(actor,post,created) VALUES(?,?,?)',id,postId,now());else await run(db,'DELETE FROM bookmarks WHERE actor=? AND post=?',id,postId)}
    return json({ok:true});
   }
@@ -768,6 +794,7 @@ export async function handler(request,env,identity=null){
    if(parent){if(await first(db,'SELECT 1 WHERE comment_thread_visible(?,?,?)',post.author,commentId,post.author))await notice(db,post.author,id,'reply',postId,commentId);
     if(parent.author!==post.author&&await first(db,'SELECT 1 WHERE post_visible(?,?) AND comment_thread_visible(?,?,?)',parent.author,postId,parent.author,commentId,post.author))await notice(db,parent.author,id,'reply',postId,commentId);
    }else await notice(db,post.author,id,'comment',postId);
+   await feedSignal(env,postId,id,commentId);
    return json({ok:true,id:commentId},201);
   }
  }
@@ -784,10 +811,11 @@ export async function handler(request,env,identity=null){
    await run(db,'INSERT INTO comment_reactions(comment,actor,emoji,created) VALUES(?,?,?,?) ON CONFLICT(comment,actor) DO UPDATE SET emoji=excluded.emoji,created=excluded.created',commentId,id,d.emoji,now());
    if(await first(db,'SELECT 1 WHERE post_visible(?,?) AND comment_thread_visible(?,?,?)',c.author,c.post,c.author,commentId,c.owner))await notice(db,c.author,id,'comment-reaction',c.post,commentId);
   }
+  await feedSignal(env,c.post,id,commentId);
   return json({reactions:reactionList(await commentReactionRows(db,id,c.post,c.owner,commentId))});
  }
  if(/^\/api\/comment\/[a-f0-9-]{36}$/.test(path)&&method==='DELETE'){
-  const commentId=path.split('/').pop(),c=await first(db,'SELECT author,post FROM comments WHERE id=?',commentId);if(!c||c.author!==id)return err('You can delete only your own comments.',403);await lockPostEdit(db,c.post);await run(db,'DELETE FROM comments WHERE id=? AND author=?',commentId,id);return json({ok:true});
+  const commentId=path.split('/').pop(),c=await first(db,'SELECT author,post FROM comments WHERE id=?',commentId);if(!c||c.author!==id)return err('You can delete only your own comments.',403);await lockPostEdit(db,c.post);await feedSignal(env,c.post,id,commentId);await run(db,'DELETE FROM comments WHERE id=? AND author=?',commentId,id);return json({ok:true});
  }
  if(path==='/api/connections'&&method==='GET'){
   const incoming=await rows(db,'SELECT u.id,u.handle,r.created FROM follow_requests r JOIN profiles u ON u.id=r.actor WHERE r.target=? AND r.created>? AND member_visible(?,u.id) ORDER BY r.created DESC',id,now()-30*DAY,id);
