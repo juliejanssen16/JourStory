@@ -223,3 +223,25 @@ label.sharing-check>input[type=checkbox] {inline-size:20px;block-size:20px;min-i
    keyboard focus, but use an unobtrusive heading indicator instead. */
 #main[tabindex="-1"]:focus {outline:none;box-shadow:none}
 #main[tabindex="-1"]:focus-visible .page-head h1 {text-decoration:underline solid var(--rose);text-underline-offset:5px;text-decoration-thickness:2px}
+
+/* Little music cards: native links, no embedded third-party media. */
+.spotify-panel,.spotify-profile {background:#fff5fa;border:1px solid var(--edge);border-radius:16px;padding:14px;min-width:0}
+.spotify-profile {margin-top:16px}
+.spotify-heading,.spotify-title {display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.spotify-heading {justify-content:space-between;margin-bottom:5px}
+.spotify-title>.spotify-icon {display:block;width:24px;height:24px;object-fit:contain;flex:none;margin:6px}
+.spotify-title strong {font-size:.92rem;color:var(--ink)}
+.spotify-manage {min-height:44px;font-size:.73rem;padding:6px 8px}
+.spotify-row {display:grid;gap:7px;min-width:0;padding:10px 0;border-bottom:1px solid var(--edge)}
+.spotify-row:last-child {border-bottom:0}
+.spotify-person {display:flex;align-items:center;gap:7px;text-align:start;padding:0;min-width:0;overflow-wrap:anywhere;font-weight:650;font-size:.8rem}
+.spotify-person .avatar {width:31px;height:31px}
+.spotify-track {display:flex;gap:8px;align-items:flex-start;min-width:0;overflow-wrap:anywhere}
+.spotify-track strong,.spotify-track small {display:block}
+.spotify-track strong {font-size:.84rem;line-height:1.35}
+.spotify-track small {font-size:.75rem;color:var(--muted)}
+.spotify-live-dot {align-self:start;margin-top:6px;flex:none;width:9px;height:9px;border-radius:50%;background:#a74576}
+.spotify-explicit {font-size:.67rem;padding:1px 3px;border:1px solid currentColor;border-radius:3px}
+.spotify-open {font-size:.73rem;min-height:44px;justify-content:flex-start;padding:4px 8px}
+.spotify-mobile {display:none;margin-bottom:16px}
+@media(max-width:950px){.spotify-mobile {display:block}}
