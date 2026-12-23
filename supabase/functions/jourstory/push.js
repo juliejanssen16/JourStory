@@ -91,7 +91,7 @@ export async function pushRoute(request,env,profile,terms){
   if(!old&&Number(count.n)>=3)return pushError('You can enable up to three devices. Disable one first.',409);
   // One subscription per browser. Re-saving cannot reset abuse caps.
   const device=old?.id||crypto.randomUUID();
-  await pushRun(db,'INSERT INTO push_devices(id,profile_id,endpoint_hash,subscription_cipher,categories,consent_version,consent_at,expires) VALUES(?,?,?,?,ARRAY(SELECT jsonb_array_elements_text(?::jsonb)),?,?,?) ON CONFLICT(id) DO UPDATE SET subscription_cipher=EXCLUDED.subscription_cipher,categories=EXCLUDED.categories,consent_version=EXCLUDED.consent_version,consent_at=EXCLUDED.consent_at,expires=EXCLUDED.expires',device,id,hash,await pushEncrypt(env,device,sub),JSON.stringify(categories),PUSH_CONSENT,t,t+PUSH_TTL);
+  await pushRun(db,`INSERT INTO push_devices(id,profile_id,endpoint_hash,subscription_cipher,categories,consent_version,consent_at,expires) VALUES(?,?,?,?,string_to_array(?::text, ','),?,?,?) ON CONFLICT(id) DO UPDATE SET subscription_cipher=EXCLUDED.subscription_cipher,categories=EXCLUDED.categories,consent_version=EXCLUDED.consent_version,consent_at=EXCLUDED.consent_at,expires=EXCLUDED.expires`,device,id,hash,await pushEncrypt(env,device,sub),categories.join(','),PUSH_CONSENT,t,t+PUSH_TTL);
   return pushJson({id:device,expires:t+PUSH_TTL,categories});
  }
  return pushError('Not found.',404);
