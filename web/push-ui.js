@@ -1,6 +1,6 @@
 /* Opt-in native notifications and unread badges. No permission prompts until
    the member opens settings and explicitly chooses to enable this device. */
-const pushChoices=[['messages','Direct messages'],['comments','Comments and replies'],['reactions','Likes and emoji reactions'],['connections','Follow requests and approvals']];
+const pushChoices=[['messages','Direct messages'],['comments','Comments and replies'],['reactions','Likes and emoji reactions'],['connections','Follow requests and approvals'],['edits','Post edit approval requests']];
 let pushLocalEnabled=false,pushBusy=false,pushTimer=null,pushLast=0,pushSnapshot=null,pushGeneration=0;
 function pushSupported(){return isSecureContext&&'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window}
 function pushKey(s){return Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(s.length/4)*4,'=')),c=>c.charCodeAt(0))}

@@ -253,3 +253,21 @@ label.sharing-check>input[type=checkbox] {inline-size:20px;block-size:20px;min-i
 #push-consent fieldset .legal-check{margin:8px 0}
 #push-consent .primary{justify-self:start}
 @media(max-width:520px){#push-consent .primary{width:100%;justify-self:stretch}#push-consent fieldset{padding:10px 12px}}
+
+/* Private post edit approvals put the actual text before the decision. */
+.edit-badge{font-size:.76rem;color:var(--muted);background:var(--soft2);border:1px solid var(--edge);border-radius:999px;padding:4px 9px;white-space:nowrap}
+.edit-pending{font-size:.8rem;margin-left:auto}
+.edit-review-card,.edit-review-explainer{margin-bottom:18px}
+.edit-review-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.edit-review-heading h2{margin-bottom:2px;overflow-wrap:anywhere}
+.edit-comparison{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}
+.edit-version{background:var(--soft2);border:1px solid var(--edge);border-radius:16px;padding:14px;min-width:0}
+.edit-version.current{background:var(--card);border-color:var(--rose)}
+.edit-version span,.edit-own-comment small{display:block;color:var(--muted);font-size:.79rem;font-weight:650;margin-bottom:8px}
+.edit-version p,.edit-own-comment p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.edit-interaction{border-top:1px solid var(--edge);padding:14px 0}
+.edit-interaction:last-child{padding-bottom:0}
+.edit-own-comment{border-left:3px solid var(--rose);padding:8px 12px;margin:8px 0 14px;background:var(--soft2)}
+.edit-interaction .dialog-actions{display:flex;flex-wrap:wrap;gap:10px}
+.edit-review-explainer p{margin:0}
+@media(max-width:600px){.edit-comparison{grid-template-columns:1fr}.edit-review-heading .secondary,.edit-interaction .dialog-actions button{width:100%}.edit-pending{margin-left:0}}

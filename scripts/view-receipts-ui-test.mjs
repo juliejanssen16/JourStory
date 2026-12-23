@@ -1,6 +1,6 @@
 import vm from 'node:vm';import fs from 'node:fs';import assert from 'node:assert/strict';
 const handlers={},context={document:{querySelector(){return{}},addEventListener(k,f){(handlers[k]??=[]).push(f)}},window:{},setInterval(){},setTimeout(){},clearTimeout(){},JSAuth:{}};vm.createContext(context);
-for(const f of ['gif-catalog.js','gif-ui.js','emoji-ui.js','receipt-ui.js','dm-ui.js','client.js'])vm.runInContext(fs.readFileSync('web/'+f,'utf8').replace(/\ninit\(\);\s*$/,''),context);
+for(const f of ['gif-catalog.js','gif-ui.js','emoji-ui.js','receipt-ui.js','post-edits-ui.js','dm-ui.js','client.js'])vm.runInContext(fs.readFileSync('web/'+f,'utf8').replace(/\ninit\(\);\s*$/,''),context);
 vm.runInContext("state.me={id:'a',display_name:'Owner',receipt_opt_in:false}",context);
 const item={id:'post',author:'a',display_name:'Owner',handle:'owner',created:Date.now(),likes:0,comments:0,view_count:3};
 assert.match(context.postCard(item),/data-action="receipt-viewers"[^>]+>👁 3 views/);assert.doesNotMatch(context.postCard(item),/data-receipt-post=/);

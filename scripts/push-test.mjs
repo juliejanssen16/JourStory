@@ -17,7 +17,7 @@ for(const url of ['http://127.0.0.1/test','https://fcm.googleapis.com.evil.test/
 for(const url of ['https://fcm.googleapis.com/fcm/send/abc:xyz','https://updates.push.services.mozilla.com/wpush/v2/abc','https://web.push.apple.com/abcdef','https://wns2.notify.windows.com/?token=abc'])assert.equal(pushEndpoint(url),url);
 async function makeSub(token){const receiver=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);const p256dh=Buffer.from(await crypto.subtle.exportKey('raw',receiver.publicKey)).toString('base64url');return {endpoint:'https://fcm.googleapis.com/fcm/send/'+token,keys:{auth:Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString('base64url'),p256dh}};}
 const aSub=await makeSub('synthetic-a'),bSub=await makeSub('synthetic-b'),cSub=await makeSub('synthetic-c');
-const pref={consent:true,version:'2026-12-23-device-1',categories:['messages','comments','reactions','connections']};
+const pref={consent:true,version:'2026-12-23-device-1',categories:['messages','comments','reactions','connections','edits']};
 assert.equal((await req('/api/push/subscribe','a','POST',{...pref,consent:false,subscription:aSub})).status,400);
 assert.equal((await req('/api/push/subscribe','a','POST',{...pref,subscription:{...aSub,endpoint:'https://example.test/secret'}})).status,400);
 const aDevice=await ok('/api/push/subscribe','a','POST',{...pref,subscription:aSub});
@@ -59,6 +59,11 @@ const c2=(await ok('/api/post/'+post+'/comments','b','POST',{text:'Second commen
 await pushClaim(env,version);await env.pg.query('UPDATE push_devices SET last_sent=0');
 await ok('/api/comment/'+c2+'/reaction','a','POST',{emoji:'😊'});social=await pushClaim(env,version);assert.equal(social.length,1);assert.equal(social[0].id,bDevice.id);
 await ok('/api/activity/read','b','POST',{});
+await env.pg.query('UPDATE push_devices SET last_sent=0');
+await ok('/api/post/'+post+'/edit','a','POST',{text:'Edited synthetic post',revision:1,confirmEdit:true,privacyReviewed:true});
+const editPush=await pushClaim(env,version);assert.equal(editPush.length,1);assert.equal(editPush[0].id,bDevice.id);assert.equal(editPush[0].payload.route,'activity');assert.deepEqual(Object.keys(editPush[0].payload).sort(),['badge','route','v']);
+await ok('/api/activity/read','b','POST',{});
+
 await env.pg.query('UPDATE dm_control SET enabled=true,reviewed_at=1 WHERE slot=1');
 await env.pg.query('UPDATE profiles SET dm_enabled=true');
 await env.pg.query('UPDATE push_devices SET last_sent=0');

@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import fs from 'node:fs';
+const e=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+const context={e,head:(title,desc,actions)=>'<h1>'+title+'</h1>'+actions,empty:()=>'<p>No pending</p>',gifMarkup:x=>'<span>'+e(x)+'</span>'};
+vm.createContext(context);vm.runInContext(fs.readFileSync('web/post-edits-ui.js','utf8'),context);
+const now=Date.now(),base={id:'review-1',post:'post-1',source_revision:1,target_revision:2,expires:now+86400000,available:true,author_handle:'salad_author',before_text:'I love salad',after_text:'I hate salad'};
+const html=context.editReviewsMarkup({items:[{...base,kind:'like'},{...base,id:'review-2',kind:'save'},{...base,id:'review-3',kind:'comment',own_comment:'Me too!'}],removedComments:[]});
+for(const t of ['Original · v1','I love salad','Edited · v2','I hate salad','Keep my like','Keep it saved','Keep my comment','Me too!','Remove my interaction','Only you can see your saved posts'])assert.ok(html.includes(t),t);
+assert.equal((html.match(/Original · v1/g)||[]).length,1,'same original grouped, not duplicated');
+assert.ok(context.editReviewCard([{...base,available:false,before_text:'secret old',after_text:'secret new',author_handle:'secret author',kind:'save'}]).includes('disabled'));
+assert.ok(!context.editReviewCard([{...base,available:false,before_text:'secret old',after_text:'secret new',author_handle:'secret author',kind:'save'}]).includes('secret'));
+assert.match(context.editReviewCard([{...base,before_text:'<script>bad</script>',kind:'like'}]),/&lt;script&gt;/);
+assert.match(context.editInteractionMarkup({...base,kind:'comment',threadBlocked:true,own_comment:'Removed parent'}),/disabled/);
+assert.match(context.postEditIndicator({revision:2,edit_review_pending:true}),/Review your old interactions/);
+const client=fs.readFileSync('web/client.js','utf8');assert.match(client,/data-view="edit-reviews"/);assert.match(client,/data-post-revision=/);assert.match(client,/data-receipt-revision=/);assert.match(client,/Edit post text/);
+console.log('Verified side-by-side salad example, grouped independent decisions, private saves, blocked access, escaped text and edit indicators.');

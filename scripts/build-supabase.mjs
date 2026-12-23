@@ -3,7 +3,7 @@ import {build} from 'esbuild';
 fs.rmSync('dist',{recursive:true,force:true});fs.mkdirSync('dist',{recursive:true});
 for(const f of ['style.css','config.js','favicon.svg','_headers','manifest.webmanifest','app-icon-192.png','app-icon-512.png','app-icon-maskable.png','apple-touch-icon.png','responsive-extra.css','spotify-icon.png','push-worker.js'])fs.copyFileSync('web/'+f,'dist/'+f);
 fs.copyFileSync('web/page.html','dist/index.html');
-fs.writeFileSync('dist/client.js',['storage.js','legal-ui.js','auth-ui.js','gif-catalog.js','gif-ui.js','emoji-ui.js','install-ui.js','receipt-ui.js','spotify-ui.js','push-ui.js','dm-ui.js','client.js'].map(x=>fs.readFileSync('web/'+x,'utf8')).join('\n'));
+fs.writeFileSync('dist/client.js',['storage.js','legal-ui.js','auth-ui.js','gif-catalog.js','gif-ui.js','emoji-ui.js','install-ui.js','receipt-ui.js','spotify-ui.js','push-ui.js','post-edits-ui.js','dm-ui.js','client.js'].map(x=>fs.readFileSync('web/'+x,'utf8')).join('\n'));
 await build({entryPoints:['web/auth.js'],bundle:true,minify:true,format:'iife',platform:'browser',outfile:'dist/auth.js',target:['es2022'],legalComments:'eof'});
 fs.writeFileSync('dist/.nojekyll','');fs.copyFileSync('CNAME','dist/CNAME');
 // Dashboard-ready single-file version preserves the same tested modules and external npm imports.
@@ -12,6 +12,6 @@ const read=x=>fs.readFileSync('supabase/functions/jourstory/'+x,'utf8');
 let api=read('index.ts').replace(/^import \{ handler \}.*\n/m,'').replace(/^import \{ pgAdapter \}.*\n/m,'').replace(/^import \{ storageAdapter \}.*\n/m,'').replace(/^import legal from .*\n/m,'');
 api=api.replace(/^import .*from \"\.\/push\.js\";.*\n/m,'');
 const imports=api.split('\n').slice(0,3).join('\n');api=api.split('\n').slice(3).join('\n');
-const code=[imports,'const legal='+read('legal.json')+';',...['push.js','spotify.js','core.js','db-adapter.js','storage-adapter.js'].map(x=>read(x).replace(/^import .*(?:spotify|push)\.js.*\n/gm,'').replace(/\bexport (?=(?:async )?(?:function|const)\b)/g,'')),api].join('\n');
+const code=[imports,'const legal='+read('legal.json')+';',...['post-edits.js','push.js','spotify.js','core.js','db-adapter.js','storage-adapter.js'].map(x=>read(x).replace(/^import .*(?:spotify|push|post-edits)\.js.*\n/gm,'').replace(/\bexport (?=(?:async )?(?:function|const)\b)/g,'')),api].join('\n');
 fs.mkdirSync('dist-edge',{recursive:true});fs.writeFileSync('dist-edge/index.ts',code);
 console.log('Built independently hosted frontend and Supabase Edge Function.');
