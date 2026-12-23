@@ -21,7 +21,7 @@ let tokenCalls=0,playerCalls=0,playing=playback,limited=false;
 env.SPOTIFY_FETCH=async(url,opts)=>{
  if(url==='https://accounts.spotify.com/api/token'){tokenCalls++;assert.equal(opts.body.get('client_id'),'a'.repeat(32));return Response.json({access_token:'test_access_token_fake',refresh_token:'test_refresh_token_fake',expires_in:3600,scope:'user-read-playback-state'})}
  assert.equal(url,'https://api.spotify.com/v1/me/player');playerCalls++;
- if(limited)return new Response('{"reason":"QUOTA_EXCEEDED"}',{status:429,headers:{'retry-after':'120'}});
+ if(limited)return Response.json({error:{status:429,message:'Too many requests',...(limited==='quota'?{reason:'QUOTA_EXCEEDED'}:{})}},{status:429,headers:{'retry-after':'120'}});
  return playing?Response.json(playing):new Response(null,{status:204});
 };
 const consent={explicitConsent:true,agreeSpotifyTerms:true,version:'2026-12-23-listening-2'};
@@ -45,11 +45,30 @@ assert.equal((await ok('/api/spotify/live','c')).items.length,0,'one-way followe
 assert.equal((await req('/api/spotify/live','d')).status,403,'not approved for pilot');
 const exported=(await ok('/api/export','a')).spotify;assert.equal(exported.connected,true);assert.ok(!JSON.stringify(exported).includes('token'));
 await env.pg.query('UPDATE spotify_connections SET next_check=0');playing={...playback,device:{is_private_session:true}};assert.equal((await ok('/api/spotify/live','b')).items.length,0);
-await env.pg.query('UPDATE spotify_connections SET next_check=0');playing=playback;limited=true;assert.equal((await ok('/api/spotify/live','b')).temporarilyUnavailable,true);
+await env.pg.query('UPDATE spotify_connections SET next_check=0');playing=playback;limited='ordinary';assert.equal((await ok('/api/spotify/live','b')).temporarilyUnavailable,true);
 const before=playerCalls;await env.pg.query('UPDATE spotify_connections SET next_check=0');await ok('/api/spotify/live','a');assert.equal(playerCalls,before,'provider backoff shared');
+assert.equal((await env.pg.query('SELECT manual_resume FROM spotify_limits')).rows[0].manual_resume,false);
 await env.pg.query('UPDATE spotify_limits SET retry_at=0');limited=false;
+await ok('/api/spotify/live','a');assert.equal((await env.pg.query('SELECT rate_failures FROM spotify_limits')).rows[0].rate_failures,0,'successful request resets ordinary retry count');
+limited='ordinary';
+for(let i=0;i<4;i++){await env.pg.query('UPDATE spotify_limits SET retry_at=0');await env.pg.query('UPDATE spotify_connections SET next_check=0');assert.equal((await ok('/api/spotify/live','a')).temporarilyUnavailable,true);}
+assert.equal((await env.pg.query('SELECT manual_resume FROM spotify_limits')).rows[0].manual_resume,true,'three failed retries stop automatic requests');
+await env.pg.query('UPDATE spotify_limits SET retry_at=0');await env.pg.query('UPDATE spotify_connections SET next_check=0');const ordinaryStop=playerCalls;await ok('/api/spotify/live','a');assert.equal(playerCalls,ordinaryStop);
+// Simulate an explicit operator intervention in the synthetic database only.
+await env.pg.query('UPDATE spotify_limits SET retry_at=0,manual_resume=false,rate_failures=0');
+limited='quota';await env.pg.query('UPDATE spotify_connections SET next_check=0');assert.equal((await ok('/api/spotify/live','b')).temporarilyUnavailable,true);
+const quota=(await env.pg.query('SELECT manual_resume,retry_at FROM spotify_limits')).rows[0];assert.equal(quota.manual_resume,true);assert.ok(Number(quota.retry_at)>Date.now());
+assert.equal((await env.pg.query('SELECT track_id FROM spotify_connections')).rows[0].track_id,null);
+await env.pg.query('UPDATE spotify_limits SET retry_at=0');await env.pg.query('UPDATE spotify_connections SET next_check=0');limited=false;
+const quotaStop=playerCalls,tokenStop=tokenCalls;assert.deepEqual(await ok('/api/spotify/live','a'),{items:[],temporarilyUnavailable:true});
+assert.equal((await ok('/api/spotify/status','a')).temporarilyUnavailable,true);
+assert.equal((await req('/api/spotify/start','b','POST',consent)).status,429);
+assert.equal((await req('/api/spotify/finish','b','POST',{code:'mock-code',state})).status,429);
+assert.equal(playerCalls,quotaStop,'expired Retry-After must not resume quota requests');assert.equal(tokenCalls,tokenStop);
+assert.equal((await ok('/api/export','a')).spotify.current,null);
 await ok('/api/connection/'+b.id,'a','POST',{action:'remove'});assert.equal((await ok('/api/spotify/live','b')).items.length,0);
 await ok('/api/spotify/disconnect','a','POST',{});assert.equal((await env.pg.query('SELECT count(*)::int AS n FROM spotify_connections')).rows[0].n,0);
+await env.pg.query('UPDATE spotify_limits SET retry_at=0,manual_resume=false,rate_failures=0');
 const bStart=new URL((await ok('/api/spotify/start','b','POST',consent)).url);await ok('/api/spotify/finish','b','POST',{code:'mock-code',state:bStart.searchParams.get('state')});
 await ok('/api/privacy-pause','b','POST',{active:true});assert.equal((await env.pg.query('SELECT count(*)::int AS n FROM spotify_connections')).rows[0].n,0);await ok('/api/spotify/disconnect','b','POST',{});
-await env.pg.close();console.log('Verified disabled-by-default pilot, explicit consent, OAuth PKCE and replay protection, encrypted tokens, mutual/allowlist boundaries, private playback, shared caching and backoff, export minimization, revocation and privacy pause.');
+await env.pg.close();console.log('Verified disabled-by-default pilot, explicit consent, OAuth PKCE and replay protection, encrypted tokens, mutual/allowlist boundaries, private playback, shared caching, bounded throttling and persistent quota blocking, export minimization, revocation and privacy pause.');

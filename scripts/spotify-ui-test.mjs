@@ -20,3 +20,9 @@ context.api=()=>new Promise(r=>resolve=r);
 const pending=context.refreshSpotify(true);context.spotifyInvalidate();resolve({items:[{id:'friend',track_id:'A'.repeat(22),checked_at:Date.now()}]});await pending;
 assert.equal(vm.runInContext('spotifyItems.length',context),0);
 console.log('Verified stale in-flight activity cannot reappear after invalidation.');
+// A blocked provider must not display even an overlapping cached track.
+const side={dataset:{}},own={dataset:{spotifyProfile:'me'}},other={dataset:{spotifyProfile:'friend'}};
+context.document.querySelectorAll=sel=>sel==='[data-spotify-items]'?[side]:sel==='[data-spotify-profile]'?[own,other]:[];
+vm.runInContext("spotifyItems=[{id:'me',track_id:'A'.repeat(22),track_name:'Synthetic song',checked_at:Date.now()}];spotifyUnavailable=true;paintSpotify()",context);
+assert.match(side.innerHTML,/temporarily unavailable/);assert.match(own.innerHTML,/temporarily unavailable/);assert.ok(!own.innerHTML.includes('Synthetic song'));assert.equal(other.hidden,true);
+console.log('Verified quota unavailability message and no stale song display.');

@@ -19,7 +19,7 @@ CREATE TABLE jourstory.spotify_pending (
  verifier_cipher text NOT NULL,
  expires bigint NOT NULL
 );
-CREATE TABLE jourstory.spotify_limits (slot integer PRIMARY KEY CHECK(slot=1),retry_at bigint NOT NULL DEFAULT 0);
+CREATE TABLE jourstory.spotify_limits (slot integer PRIMARY KEY CHECK(slot=1),retry_at bigint NOT NULL DEFAULT 0,manual_resume boolean NOT NULL DEFAULT false,rate_failures integer NOT NULL DEFAULT 0 CHECK(rate_failures>=0));
 INSERT INTO jourstory.spotify_limits(slot) VALUES(1);
 ALTER TABLE jourstory.spotify_connections ENABLE ROW LEVEL SECURITY;
 ALTER TABLE jourstory.spotify_pending ENABLE ROW LEVEL SECURITY;
