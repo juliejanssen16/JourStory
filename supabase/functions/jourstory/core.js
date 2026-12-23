@@ -708,15 +708,16 @@ export async function handler(request,env,identity=null){
  }
  if(path==='/api/reels'&&method==='POST'){
   if(env.JOURSTORY_COMMUNITY_PAUSED||!(await first(db,'SELECT reels_ready() AS ready'))?.ready)return err('Short clips are paused in the private beta.',403);
-  const d=await body(request,5700000),text=safeText(d.text??'',800),alt=safeText(d.alt??'',220);
+  const d=await body(request,17000000),text=safeText(d.text??'',800),alt=safeText(d.alt??'',220);
   if(!sharingReviewed(d)||d.videoReviewed!==true||d.audienceConfirmed!==true||text===null||!alt)return err('Describe the video and confirm the private audience, content rights and privacy reminder.');
   if(!env.BUCKET)return err('Private video storage is unavailable.',503);
   if(await limited(db,id,'reel-upload',3))return err('Please wait before uploading more clips.',429);
-  let clip;try{clip=reelBytes(d.video)}catch{return err('Choose a standard, non-fragmented H.264 MP4 (optional AAC sound), up to 30 seconds, 1080p and 4 MiB. Export a small MP4 if your camera format is unsupported.')}
+  let clip;try{clip=reelBytes(d.video)}catch{return err('Choose a standard, non-fragmented H.264 MP4 (optional AAC sound), up to 60 seconds, 1080p and 12 MiB. Export a small MP4 if your camera format is unsupported.')}
   // Serialize all video quota changes; the storage adapter also checks physical object bytes.
   await first(db,'SELECT pg_advisory_xact_lock(4921290004)');
-  const totals=await first(db,'SELECT count(*) AS total,count(*) FILTER(WHERE p.author=?) AS own FROM reels r JOIN posts p ON p.id=r.post',id);
+  const totals=await first(db,'SELECT count(*) AS total,count(*) FILTER(WHERE p.author=?) AS own,COALESCE(sum(r.bytes),0) AS bytes FROM reels r JOIN posts p ON p.id=r.post',id);
   if(Number(totals.total)>=reelLimits.globalCount||Number(totals.own)>=reelLimits.memberCount)return err('Clip limit reached. Delete an unused clip before sharing another.',429);
+  if(Number(totals.bytes)+clip.bytes.length>reelLimits.storageBytes)return err('Private clip storage is full; remove unused clips and wait for cleanup.',507);
   const postId=uid(),key='reels/'+postId;
   await env.BUCKET.put(key,clip.bytes,{httpMetadata:{contentType:'video/mp4'}});
   try{await run(db,'INSERT INTO posts(id,author,body,alt,created,audience) VALUES(?,?,?,?,?,?)',postId,id,text,alt,now(),'followers');await run(db,'INSERT INTO reels(post,object_key,bytes,seconds) VALUES(?,?,?,?)',postId,key,clip.bytes.length,clip.seconds)}catch(error){try{await env.BUCKET.delete(key)}catch{}throw error}

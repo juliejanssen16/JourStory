@@ -7,8 +7,15 @@ const b64=fs.readFileSync(new URL('./fixtures/reel-pink.mp4.base64',import.meta.
 const clip=reelBytes(file);
 assert.ok(clip.seconds>0&&clip.seconds<2);
 assert.ok(!Buffer.from(clip.bytes).includes(Buffer.from('SYNTHETIC_TEST_METADATA')));
-for(const bad of ['data:video/mp4;base64,YQ==','data:video/webm;base64,'+b64,file.slice(0,-20), 'data:video/mp4;base64,'+'A'.repeat(6000000)])assert.throws(()=>reelBytes(bad));
-const mov=Buffer.from(b64,'base64'),i=mov.indexOf(Buffer.from('mvhd'))+4;assert.ok(i>4);const scale=mov.readUInt32BE(i+12);mov.writeUInt32BE(scale*45,i+16);assert.throws(()=>reelBytes('data:video/mp4;base64,'+mov.toString('base64')));
+for(const bad of ['data:video/mp4;base64,YQ==','data:video/webm;base64,'+b64,file.slice(0,-20), 'data:video/mp4;base64,'+'A'.repeat(17000000)])assert.throws(()=>reelBytes(bad));
+const mov=Buffer.from(b64,'base64'),i=mov.indexOf(Buffer.from('mvhd'))+4;assert.ok(i>4);const scale=mov.readUInt32BE(i+12);mov.writeUInt32BE(scale*61,i+16);assert.throws(()=>reelBytes('data:video/mp4;base64,'+mov.toString('base64')));
+assert.equal(reelLimits.maxSeconds,60);assert.equal(reelLimits.maxBytes,12*1024*1024);
+const longFile='data:video/mp4;base64,'+fs.readFileSync(new URL('./fixtures/reel-60s.mp4.base64',import.meta.url),'utf8').trim();
+const longClip=reelBytes(longFile);assert.equal(longClip.seconds,60);
+// Valid MP4 with padding simulates a maximum-size file without a large committed fixture.
+const maxBytes=Buffer.alloc(reelLimits.maxBytes-longClip.bytes.length);maxBytes.writeUInt32BE(maxBytes.length,0);maxBytes.write('free',4);
+const uploadFile='data:video/mp4;base64,'+Buffer.concat([Buffer.from(longClip.bytes),maxBytes]).toString('base64');
+const uploadClip=reelBytes(uploadFile);assert.equal(uploadClip.bytes.byteLength,12*1024*1024);assert.equal(uploadClip.seconds,60);
 const env=await makeEnv(),policy={version:'2026-12-22-safety-5',ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,privacyReviewed:true};
 const identity=actor=>actor?{id:actor,email:actor==='owner'?'owner@example.test':actor+'@example.test',emailConfirmed:true}:null;
 async function req(path,actor=null,method='GET',data){return handler(new Request('https://jourstory.test'+path,{method,headers:method==='GET'?{}:{'content-type':'application/json','x-jourstory':'1','origin':'https://jourstory.test'},body:method==='GET'?undefined:JSON.stringify(data)}),env,identity(actor))}
@@ -17,7 +24,7 @@ const create=async(actor)=>(await ok('/api/profile',actor,'POST',{handle:'test_'
 const owner=await create('owner'),a=await create('a'),b=await create('b'),c=await create('c');
 async function follow(from,to,source,target){const code=(await ok('/api/connection-code',to,'POST',{action:'generate'})).code;await ok('/api/follow/'+target.id,from,'POST',{active:true,code});await ok('/api/connection/'+source.id,to,'POST',{action:'approve'});}
 await follow('b','a',b,a);
-const draft={video:file,text:'A private pink clip',alt:'Pink background; no sound.',videoReviewed:true,audienceConfirmed:true,privacyReviewed:true};
+const draft={video:uploadFile,text:'A private pink clip',alt:'Pink background; no sound.',videoReviewed:true,audienceConfirmed:true,privacyReviewed:true};
 assert.equal((await req('/api/reels','a','POST',draft)).status,403);
 assert.equal((await req('/api/reels','a')).status,200);
 await env.pg.query("UPDATE signup_control SET mode='invite',controller_reviewed_at=1,controller_review_version=policy_version,safety_checked_at=$1 WHERE slot=1",[Date.now()]);
@@ -34,7 +41,7 @@ assert.ok((await ok('/api/person/'+a.id,'b')).posts.some(x=>x.id===post));
 for(const actor of [null,'c'])assert.ok([401,404].includes((await req('/media/reel/'+post,actor)).status));
 assert.equal((await req('/api/post/'+post,'c')).status,404);
 assert.equal((await req('/media/'+post,'b')).status,404);
-let video=await req('/media/reel/'+post,'b');assert.equal(video.status,200);assert.equal(video.headers.get('content-type'),'video/mp4');assert.equal(video.headers.get('cache-control'),'private, no-store');assert.deepEqual(new Uint8Array(await video.arrayBuffer()),clip.bytes);
+let video=await req('/media/reel/'+post,'b');assert.equal(video.status,200);assert.equal(video.headers.get('content-type'),'video/mp4');assert.equal(video.headers.get('cache-control'),'private, no-store');assert.deepEqual(new Uint8Array(await video.arrayBuffer()),uploadClip.bytes);
 await ok('/api/post/'+post+'/like','b','POST',{active:true,revision:1});await ok('/api/post/'+post+'/save','b','POST',{active:true,revision:1});
 assert.ok((await ok('/api/feed?mode=saved','b')).posts.some(x=>x.id===post&&x.liked&&x.saved));
 await ok('/api/post/'+post+'/comments','b','POST',{text:'Synthetic reply',privacyReviewed:true,revision:1});
