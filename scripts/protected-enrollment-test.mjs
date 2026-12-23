@@ -52,6 +52,30 @@ try{
  assert.equal((await req(uuid,'/api/dm/anything','POST',{text:'No'})).status,403);
  assert.equal((await req('a','/api/moderation/teen-enrollment','POST',{authId:uuid,action:'revoke'})).status,200);
  assert.equal((await req(uuid,'/api/teen/feed')).status,403);
+ // New invitations do not require a separate owner approval; they cannot create a social identity.
+ const link=await req('b','/api/teen-invites','POST',{action:'create'});assert.equal(link.status,201,JSON.stringify(link));assert.match(link.data.secret,/^[a-f0-9]{64}$/);
+ assert.equal((await req('b','/api/teen-invites')).data.invites[0].link_open,true);
+ assert.ok(!JSON.stringify((await req('b','/api/teen-invites')).data).includes(link.data.secret));
+ const uuid2='80000000-0000-4000-8000-000000000002';
+ const event2=makeEvent({jourstory_teen_invite:link.data.secret,jourstory_declared_age:'15'},'synthetic-second@example.test');event2.user.id=uuid2;
+ const hook2=async ()=>(await env.pg.query('SELECT public.jourstory_before_user_created($1::jsonb) AS result',[JSON.stringify(event2)])).rows[0].result;
+ assert.deepEqual(await hook2(),{});
+ assert.equal((await env.pg.query('SELECT count(*)::int AS n FROM protected_age_proofs WHERE auth_id=$1',[uuid2])).rows[0].n,0);
+ assert.equal((await req(uuid2,'/api/me')).data.protectedActive,false);
+ assert.ok(!(await req('a','/api/moderation/teen-enrollment')).data.accounts.some(a=>a.auth_id===uuid2));
+ assert.equal((await req(uuid2,'/api/teen/feed')).status,403);
+ assert.equal((await req(uuid2,'/api/profile','POST',{...terms,handle:'bypass2',display_name:'No',bio:''})).status,403);
+ await env.pg.query("INSERT INTO auth.users(id,email,email_confirmed_at) VALUES($1,'synthetic-second@example.test',now())",[uuid2]);
+ const decision={authId:uuid2,action:'approve',confirmAge:15,inPersonConfirmed:true,samePerson:true,guardianConfirmed:true,expiresDate:expiry,expiryConfirmed:true};
+ assert.equal((await req('a','/api/moderation/teen-enrollment','POST',decision)).status,409);
+ assert.equal((await req(uuid2,'/api/protected/enrollment','POST',{username:'teen_fixture2',displayName:'Fixture2',informed:true})).status,200);
+ assert.equal((await req('b','/api/moderation/teen-enrollment','POST',decision)).status,403);
+ assert.equal((await req('a','/api/moderation/teen-enrollment','POST',{...decision,guardianConfirmed:false})).status,409);
+ assert.equal((await req('a','/api/moderation/teen-enrollment','POST',{...decision,expiryConfirmed:false})).status,409);
+ assert.equal((await req('a','/api/moderation/teen-enrollment','POST',decision)).status,200);
+ assert.equal((await req(uuid2,'/api/me')).data.protectedActive,true);
+ assert.equal((await req(uuid2,'/api/dm/'+id,'POST',{text:'No'})).status,403);
+ event2.user.id='80000000-0000-4000-8000-000000000003';assert.equal((await hook2()).error.http_code,403);
  await env.pg.query("UPDATE protected_enrollment_control SET allow_requests=false,allow_signup=false,allow_social=false WHERE slot=1");
 
  const control=(await env.pg.query('SELECT allow_requests,allow_signup FROM protected_enrollment_control')).rows[0];assert.deepEqual(control,{allow_requests:false,allow_signup:false});

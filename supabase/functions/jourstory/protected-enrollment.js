@@ -56,14 +56,20 @@ export async function protectedInviteRoute(request,env,me,owner,{first,rows,run,
  if(!control||!control.allow_requests)return err('Protected teen invitations are currently disabled.',403);
  if(!await first(db,'SELECT 1 WHERE signup_link_creator_eligible(?)',me.id))return err('Membership is unavailable.',403);
  if(request.method==='GET'){
-  const invites=moderation?await rows(db,'SELECT id,sponsor,status,created_at,expires_at FROM protected_invites ORDER BY created_at DESC LIMIT 100'):await rows(db,'SELECT id,status,created_at,expires_at FROM protected_invites WHERE sponsor=? ORDER BY created_at DESC LIMIT 30',me.id);
+  const invites=moderation?await rows(db,'SELECT id,sponsor,status,created_at,expires_at,(unreviewed_digest IS NOT NULL) AS link_open FROM protected_invites ORDER BY created_at DESC LIMIT 100'):await rows(db,'SELECT id,status,created_at,expires_at,(unreviewed_digest IS NOT NULL) AS link_open FROM protected_invites WHERE sponsor=? ORDER BY created_at DESC LIMIT 30',me.id);
   return json({invites,signupOpen:control.allow_signup});
  }
  if(request.method!=='POST')return err('Method not allowed.',405);
  const d=await body(request);
  if(!moderation){
-  if(Object.keys(d).length!==1||d.action!=='request')return err('Only a request without recipient information is accepted.');
+  if(Object.keys(d).length!==1||!['request','create'].includes(d.action))return err('Only a link request without recipient information is accepted.');
   await first(db,"SELECT pg_advisory_xact_lock(hashtextextended('teen-request:'||?,0))",me.id);
+  if(d.action==='create'){
+   if(!control.allow_signup)return err('Protected registration is not enabled.',403);
+   const secret=Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
+   const created=await first(db,"INSERT INTO protected_invites(id,sponsor,status,expires_at,unreviewed_digest) SELECT ?,?,'pending',clock_timestamp()+interval '1 day',? WHERE (SELECT count(*) FROM protected_invites WHERE sponsor=? AND created_at>clock_timestamp()-interval '1 day' AND (status<>'pending' OR unreviewed_digest IS NOT NULL))<3 RETURNING id,expires_at",crypto.randomUUID(),me.id,await protectedHash(secret),me.id);
+   return created?json({id:created.id,status:'link-ready',secret,expiresAt:created.expires_at},201):err('Daily invitation link limit reached.',429);
+  }
   const added=await first(db,"INSERT INTO protected_invites(id,sponsor,status,expires_at) SELECT ?,?,'pending',clock_timestamp()+interval '7 days' WHERE (SELECT count(*) FROM protected_invites WHERE sponsor=? AND created_at>clock_timestamp()-interval '1 day')<3 RETURNING id",crypto.randomUUID(),me.id,me.id);
   return added?json({id:added.id,status:'pending'},201):err('Daily invitation request limit reached.',429);
  }
@@ -73,11 +79,11 @@ export async function protectedInviteRoute(request,env,me,owner,{first,rows,run,
   const email=typeof d.email==='string'?d.email.trim().toLowerCase():'',age=d.age,expiry=protectedManualExpiry(d.expiresDate);
   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254||![15,16,17].includes(age)||d.inPersonConfirmed!==true||d.expiryConfirmed!==true||!expiry||(age===15&&d.guardianConfirmed!==true))return err('Enter the intended verified email, age, in-person confirmation, guardian authorization if 15, and renewal date.');
   const secret=Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');
-  const issued=await first(db,"UPDATE protected_invites SET status='issued',digest=?,expires_at=least(clock_timestamp()+interval '1 day',?::timestamptz),expected_age=?,guardian_confirmed=?,reviewed_by=?,reviewed_at=clock_timestamp(),proof_expires=?::timestamptz WHERE id=? AND status='pending' AND expires_at>clock_timestamp() AND signup_link_creator_eligible(sponsor) RETURNING id,expires_at",await protectedHash(secret+':'+email),expiry,age,age===15&&d.guardianConfirmed===true,me.id,expiry,d.id);
+  const issued=await first(db,"UPDATE protected_invites SET status='issued',digest=?,expires_at=least(clock_timestamp()+interval '1 day',?::timestamptz),expected_age=?,guardian_confirmed=?,reviewed_by=?,reviewed_at=clock_timestamp(),proof_expires=?::timestamptz WHERE id=? AND status='pending' AND unreviewed_digest IS NULL AND expires_at>clock_timestamp() AND signup_link_creator_eligible(sponsor) RETURNING id,expires_at",await protectedHash(secret+':'+email),expiry,age,age===15&&d.guardianConfirmed===true,me.id,expiry,d.id);
   return issued?json({id:issued.id,status:'issued',secret,expiresAt:issued.expires_at}):err('Invitation unavailable.',409);
  }
  const status=d.action==='reject'?'rejected':'revoked';
- const changed=await first(db,"UPDATE protected_invites SET status=?,digest=NULL WHERE id=? AND (status='pending' OR (status='issued' AND ?='revoked')) RETURNING id",status,d.id,status);
+ const changed=await first(db,"UPDATE protected_invites SET status=?,digest=NULL,unreviewed_digest=NULL WHERE id=? AND (status='pending' OR (status='issued' AND ?='revoked')) RETURNING id",status,d.id,status);
  return changed?json({status}):err('Invitation unavailable.',409);
 }
 
@@ -94,7 +100,7 @@ export async function protectedManualReview(request,env,me,owner,{first,rows,run
   (u.email_confirmed_at IS NOT NULL) AS email_confirmed,COALESCE(m.active,false) AS member_active,
   CASE WHEN m.id IS NULL THEN false ELSE protected_social_teen(m.id) END AS eligible
   FROM protected_enrollments e JOIN auth.users u ON u.id::text=e.auth_id JOIN protected_invites i ON i.id=e.invite_id
-  LEFT JOIN protected_members m ON m.auth_id=e.auth_id ORDER BY e.declared_at DESC LIMIT 100`);
+  LEFT JOIN protected_members m ON m.auth_id=e.auth_id WHERE e.requested_at IS NOT NULL ORDER BY e.declared_at DESC LIMIT 100`);
   const control=await first(db,'SELECT allow_requests,allow_signup,allow_social FROM protected_enrollment_control WHERE slot=1');
   return json({accounts:pending,control});
  }
@@ -118,9 +124,10 @@ export async function protectedManualReview(request,env,me,owner,{first,rows,run
  if(!r)return err('Account unavailable.',404);
  if(d.action==='revoke'||d.action==='reject'){await run(db,'DELETE FROM protected_age_proofs WHERE auth_id=?',r.auth_id);await run(db,'UPDATE protected_members SET active=false WHERE auth_id=?',r.auth_id);const status=d.action==='reject'?'rejected':'revoked';await run(db,'UPDATE protected_enrollments SET review_decision=?,request_photo=NULL WHERE auth_id=?',status,r.auth_id);return json({status})}
  const c=await first(db,'SELECT allow_social FROM protected_enrollment_control WHERE slot=1');
- const expiration=new Date(r.proof_expires).getTime();
- if(!c?.allow_social||!r.requested_at||!r.request_handle||!r.request_name||!r.email_confirmed_at||!r.reviewed_by||r.expected_age!==r.declared_age||expiration<=Date.now()||d.confirmAge!==r.declared_age||d.inPersonConfirmed!==true||d.samePerson!==true||(r.declared_age===15&&(!r.guardian_confirmed||d.guardianConfirmed!==true)))return err('Confirm the same person, matching age, verified email and required guardian authorization. The prechecked invitation must still be valid.',409);
- if(Object.keys(d).some(k=>!['action','authId','confirmAge','inPersonConfirmed','samePerson','guardianConfirmed'].includes(k)))return err('Invalid confirmation.');
+ const newlyChecked=protectedManualExpiry(d.expiresDate);
+ const expiration=newlyChecked&&d.expiryConfirmed===true?Date.parse(newlyChecked):r.reviewed_by&&r.expected_age===r.declared_age&&r.proof_expires?Date.parse(r.proof_expires):0;
+ if(!c?.allow_social||!r.requested_at||!r.request_handle||!r.request_name||!r.email_confirmed_at||!Number.isFinite(expiration)||expiration<=Date.now()||d.confirmAge!==r.declared_age||d.inPersonConfirmed!==true||d.samePerson!==true||(r.declared_age===15&&d.guardianConfirmed!==true))return err('Confirm the same person, matching age, verified email, a review expiry within 30 days before their 18th birthday, and guardian authorization if 15.',409);
+ if(Object.keys(d).some(k=>!['action','authId','confirmAge','inPersonConfirmed','samePerson','guardianConfirmed','expiresDate','expiryConfirmed'].includes(k)))return err('Invalid confirmation.');
  const statement='Owner confirms an in-person age and account-identity check. The declared age matches the known person; guardian authorization was confirmed when required. Not a government or biometric verification.';
  await run(db,`INSERT INTO protected_age_proofs(auth_id,age,guardian_confirmed,method,reviewer,confirmation_statement,expires) VALUES(?,?,?,'owner-confirmed-in-person',?,?,?::timestamptz)
  ON CONFLICT(auth_id) DO UPDATE SET age=excluded.age,guardian_confirmed=excluded.guardian_confirmed,reviewer=excluded.reviewer,confirmation_statement=excluded.confirmation_statement,checked_at=clock_timestamp(),expires=excluded.expires`,r.auth_id,r.declared_age,r.declared_age===15,me.id,statement,new Date(expiration).toISOString());
