@@ -13,3 +13,10 @@ const row=context.spotifyRow({id:'friend',display_name:'Friend',track_id:'A'.rep
 assert.ok(row.includes('&lt;script&gt;Fake&lt;/script&gt;'));assert.ok(row.includes('A &amp; B'));assert.match(row,/https:\/\/open\.spotify\.com\/track\/A{22}/);assert.match(row,/rel="noopener noreferrer"/);assert.match(row,/Explicit content/);
 assert.equal(context.spotifyRow({track_id:'bad/url'}),'');
 console.log('Verified pilot-only cards, mobile layout hook, safe metadata markup, direct Spotify links and no playback controls.');
+
+// An in-flight response must not restore activity after a relationship change.
+let resolve; context.document.hidden=false; context.document.querySelectorAll=sel=>sel.startsWith('[data-spotify-items],')?[{getClientRects:()=>[1]}]:[];
+context.api=()=>new Promise(r=>resolve=r);
+const pending=context.refreshSpotify(true);context.spotifyInvalidate();resolve({items:[{id:'friend',track_id:'A'.repeat(22),checked_at:Date.now()}]});await pending;
+assert.equal(vm.runInContext('spotifyItems.length',context),0);
+console.log('Verified stale in-flight activity cannot reappear after invalidation.');

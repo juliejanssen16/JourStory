@@ -1,6 +1,6 @@
 /* A deliberately small, read-only listening pilot. No Spotify audio,
    embeds, external artwork requests, listening history or playback controls. */
-let spotifyItems=[],spotifyBusy=false,spotifyLast=0,spotifyTimer=null,spotifyUnavailable=false;
+let spotifyItems=[],spotifyBusy=false,spotifyLast=0,spotifyTimer=null,spotifyUnavailable=false,spotifyGeneration=0;
 const spotifyIcon='<img class="spotify-icon" src="./spotify-icon.png" alt="Spotify" width="24" height="24">';
 function spotifySection(where){
  if(!state.spotifyPilot)return '';
@@ -28,15 +28,15 @@ function paintSpotify(){
  });
 }
 async function refreshSpotify(force=false){
- if(!state.spotifyPilot||state.termsRequired||state.privacyPaused||state.suspension||state.communityPaused||document.hidden){spotifyItems=[];paintSpotify();return}
+ if(!state.spotifyPilot||state.termsRequired||state.privacyPaused||state.suspension||state.communityPaused||document.hidden){spotifyInvalidate();return}
  paintSpotify();
  if(!Array.from(document.querySelectorAll('[data-spotify-items],[data-spotify-profile]')).some(node=>node.getClientRects().length||node.hasAttribute('data-spotify-profile'))||spotifyBusy||(!force&&Date.now()-spotifyLast<45000))return;
- spotifyBusy=true;spotifyLast=Date.now();const member=state.me?.id;
- try{const d=await api('/spotify/live');if(member!==state.me?.id)return;spotifyItems=Array.isArray(d.items)?d.items:[];spotifyUnavailable=!!d.temporarilyUnavailable}
- catch{spotifyItems=[];spotifyUnavailable=true}
+ spotifyBusy=true;spotifyLast=Date.now();const member=state.me?.id,generation=spotifyGeneration;
+ try{const d=await api('/spotify/live');if(member!==state.me?.id||generation!==spotifyGeneration||document.hidden||state.termsRequired||state.privacyPaused||state.suspension||state.communityPaused||!state.spotifyPilot)return;spotifyItems=Array.isArray(d.items)?d.items:[];spotifyUnavailable=!!d.temporarilyUnavailable}
+ catch{if(generation===spotifyGeneration&&member===state.me?.id){spotifyItems=[];spotifyUnavailable=true}}
  finally{spotifyBusy=false;paintSpotify()}
 }
-function spotifyInvalidate(){spotifyItems=[];spotifyLast=0;paintSpotify()}
+function spotifyInvalidate(){spotifyGeneration++;spotifyItems=[];spotifyLast=0;spotifyUnavailable=false;paintSpotify()}
 function spotifySettingRow(){return state.spotifyPilot?'<div class="settings-item"><div><h3>Listening activity</h3><p>Share your current Spotify song with approved mutual followers in the small music pilot. Off unless you connect and consent.</p></div><button type="button" class="secondary" data-spotify-action="manage">Manage</button></div>':''}
 async function spotifyDialog(){
  const d=await api('/spotify/status');
@@ -65,5 +65,5 @@ async function spotifyCompleteRedirect(){
 function startSpotifyRefresh(){
  if(spotifyTimer)return;
  spotifyTimer=setInterval(()=>{if(!document.hidden)refreshSpotify()},15000);
- document.addEventListener('visibilitychange',()=>{if(document.hidden){spotifyItems=[];paintSpotify()}else refreshSpotify(true)});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden){spotifyInvalidate()}else refreshSpotify(true)});
 }
