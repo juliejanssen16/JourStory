@@ -1,0 +1,38 @@
+import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
+const out={html:''},calls=[],confirmations=[];
+const collection={id:'folder-a',name:'<script>folder',count:1,contains:true};
+const sample={collection,available:true,items:[{id:'p',body:'<script>clip',alt:'description',handle:'safe_name',seconds:58}]};
+const context={state:{me:{id:'b'},seq:1,termsRequired:false},e:s=>String(s??'').replace(/[<>"&]/g,c=>({'<':'&lt;','>':'&gt;','"':'&quot;','&':'&amp;'}[c])),dialog:(title,html)=>{out.title=title;out.html=html},reelStop(){},toast(){},
+ api:async(path,method,payload)=>{calls.push({path,method,payload});if(method==='POST'||method==='DELETE')return {id:'folder-a'};if(path.startsWith('/reel-collections/folder-a'))return sample;return {available:true,collections:[collection]};},
+ confirm:text=>{confirmations.push(text);return true},FormData:class{constructor(f){this.f=f;}get(k){return this.f.fields?.[k]}}};
+vm.createContext(context);vm.runInContext(fs.readFileSync('web/reel-collections-ui.js','utf8'),context);
+assert.match(vm.runInContext('reelCollectionsEntry()',context),/Video collections/);
+assert.match(vm.runInContext("reelCollectionButton({id:'reel',reel_seconds:10})",context),/collection-picker/);
+assert.equal(vm.runInContext("reelCollectionButton({id:'regular'})",context),'');
+await context.reelCollectionsDialog();
+assert.match(out.html,/&lt;script&gt;folder/);assert.match(out.html,/Only you can see these collections/);assert.doesNotMatch(out.html,/<script>/);
+await context.reelCollectionAction('collection-picker',{dataset:{id:'p'}});
+assert.equal(calls.at(-1).path,'/reel-collections?reel=p');assert.match(out.html,/Saved · remove/);
+await context.reelCollectionAction('collection-toggle',{dataset:{id:'folder-a',reel:'p',active:'false'}});
+assert.ok(calls.some(x=>x.path==='/reel-collections/folder-a/items/p'&&x.payload.active===false));
+await context.reelCollectionAction('collection-toggle',{dataset:{id:'folder-a',reel:'p',active:'true'}});
+assert.ok(calls.some(x=>x.path==='/reel-collections/folder-a/items/p'&&x.payload.active===true));
+await context.reelCollectionAction('collection-create',{dataset:{reel:'p'}});
+assert.match(out.html,/maxlength="40"/);assert.match(out.html,/data-reel="p"/);
+await context.reelCollectionSubmit({dataset:{reel:'p'},fields:{name:'New tunes'}});
+assert.ok(calls.some(x=>x.path==='/reel-collections'&&x.method==='POST'&&x.payload.name==='New tunes'&&x.payload.reelId==='p'));
+await context.reelCollectionDetail('folder-a');
+assert.match(out.html,/&lt;script&gt;clip/);assert.match(out.html,/data-post="p"/);assert.match(out.html,/Remove/);
+await context.reelCollectionAction('collection-remove',{dataset:{id:'folder-a',reel:'p'}});
+await context.reelCollectionAction('collection-rename',{dataset:{id:'folder-a'}});
+assert.match(out.html,/&lt;script&gt;folder/);
+await context.reelCollectionSubmit({dataset:{id:'folder-a'},fields:{name:'Renamed'}});
+assert.ok(calls.some(x=>x.path==='/reel-collections/folder-a'&&x.payload?.name==='Renamed'));
+await context.reelCollectionAction('collection-delete',{dataset:{id:'folder-a'}});
+assert.match(confirmations.at(-1),/not the original videos/);assert.ok(calls.some(x=>x.path==='/reel-collections/folder-a'&&x.method==='DELETE'));
+assert.match(context.collectionDetailMarkup({...sample,available:false,items:[]}),/temporarily paused/);
+assert.doesNotMatch(context.collectionDetailMarkup({...sample,available:false,items:[]}),/Open video/);
+const client=fs.readFileSync('web/client.js','utf8'),reels=fs.readFileSync('web/reels-ui.js','utf8'),build=fs.readFileSync('scripts/build-supabase.mjs','utf8');
+assert.match(client,/function savedView\(\).*reelCollectionsEntry/);assert.match(reels,/reelCollectionButton\(p\)/);assert.match(reels,/reelCollectionsEntry\(\)/);
+assert.match(client,/startsWith\('collection-'\)/);assert.match(client,/reelCollectionSubmit\(f\)/);assert.match(build,/reel-collections-ui.js/);
+console.log('Verified private collection manager, accessible labels, escaped names and clips, picker interactions, create/save/remove/rename/delete payloads, and integrated Reels/Saved entry points.');

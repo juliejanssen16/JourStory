@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {handler} from '../supabase/functions/jourstory/core.js';
+import {makeEnv} from './postgres-test-env.mjs';
+const env=await makeEnv(),terms={version:'2026-12-22-safety-5',ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,privacyReviewed:true};
+async function req(path,actor=null,method='GET',data){const r=await handler(new Request('https://jourstory.test'+path,{method,headers:method==='GET'?{}:{'content-type':'application/json','x-jourstory':'1','origin':'https://jourstory.test'},body:method==='GET'?undefined:JSON.stringify(data||{})}),env,actor?{id:actor,email:actor==='a'?'owner@example.test':actor+'@example.test',emailConfirmed:true}:null);return {status:r.status,d:await r.json()}}
+const ok=async(...args)=>{const r=await req(...args);assert.ok(r.status<300,JSON.stringify(r));return r.d};
+async function create(actor){return (await ok('/api/profile',actor,'POST',{handle:'test_'+actor,display_name:'Test '+actor,...terms})).profile;}
+const a=await create('a'),b=await create('b'),c=await create('c'),d=await create('d');
+async function follow(from,to,source,target){const code=(await ok('/api/connection-code',to,'POST',{action:'generate'})).code;await ok('/api/follow/'+target.id,from,'POST',{active:true,code});await ok('/api/connection/'+source.id,to,'POST',{action:'approve'});}
+await follow('b','a',b,a);await follow('c','a',c,a);
+const post=async(text,audience='followers',recipients=[])=>ok('/api/posts','a','POST',{text,audience,recipients,audienceConfirmed:true,privacyReviewed:true});
+const g=await post('Public post','global'),f=await post('Followers post'),s=await post('Selected post','selected',[b.id]),old=await post('Older post');
+const newer=await post('Newest ordinary post');
+const pin=(actor,p,active=true)=>ok('/api/profile-pins/'+p.id,actor,'POST',{active,reviewed:true});
+const profile=async actor=>(await ok('/api/person/'+a.id,actor)).posts;
+assert.equal((await req('/api/profile-pins')).status,401);
+assert.equal((await req('/api/profile-pins/'+g.id,'b','POST',{active:true,reviewed:true})).status,404);
+assert.equal((await req('/api/profile-pins/'+g.id,'a','POST',{active:true})).status,400);
+await pin('a',g);await pin('a',f);await pin('a',s);
+assert.equal((await req('/api/profile-pins/'+old.id,'a','POST',{active:true,reviewed:true})).status,409);
+await pin('a',s); // idempotent and no slot/timestamp change
+assert.equal((await ok('/api/profile-pins','a')).pins.length,3);
+assert.equal((await ok('/api/profile-pins','b')).pins.length,0);
+const own=await profile('a'),followB=await profile('b'),followC=await profile('c'),outside=await profile('d');
+assert.equal(new Set(own.map(p=>p.id)).size,own.length);
+assert.deepEqual(own.slice(0,3).map(p=>p.id),[s.id,f.id,g.id]);assert.equal(own[3].id,newer.id);
+assert.deepEqual(followB.slice(0,3).map(p=>p.id),[s.id,f.id,g.id]);
+assert.ok(followB.slice(0,3).every(p=>p.profilePinned));
+assert.ok(!followC.some(p=>p.id===s.id));assert.deepEqual(followC.slice(0,2).map(p=>p.id),[f.id,g.id]);
+assert.deepEqual(outside.map(p=>p.id),[g.id]);assert.equal(outside[0].profilePinned,undefined);
+assert.equal((await ok('/api/post/'+g.id,'d')).post.profilePinned,undefined);
+assert.ok((await ok('/api/feed','b')).posts.every(p=>!p.profilePinned));
+assert.equal((await ok('/api/export','a')).profilePins.length,3);
+assert.equal((await ok('/api/export','b')).profilePins.length,0);
+await pin('b',g,false);assert.equal((await ok('/api/profile-pins','a')).pins.length,3);
+await pin('a',f,false);await pin('a',old);assert.equal((await profile('b'))[0].id,old.id);
+await env.pg.query('UPDATE posts SET hidden=1 WHERE id=$1',[old.id]);assert.equal((await ok('/api/profile-pins','a')).pins.length,2);
+assert.ok(!(await profile('b')).some(p=>p.id===old.id));await env.pg.query('UPDATE posts SET hidden=0 WHERE id=$1',[old.id]);assert.ok(!(await profile('b')).find(p=>p.id===old.id).profilePinned);
+await ok('/api/post/'+g.id,'a','DELETE');assert.equal((await ok('/api/profile-pins','a')).pins.length,1);
+await env.pg.query("UPDATE signup_control SET mode='invite',controller_reviewed_at=1,controller_review_version=policy_version,safety_checked_at=$1 WHERE slot=1",[Date.now()]);
+await ok('/api/reels/owner','a','POST',{enabled:true,reviewed:true,bounds:true,monitor:true});
+const video='data:video/mp4;base64,'+fs.readFileSync(new URL('./fixtures/reel-pink.mp4.base64',import.meta.url),'utf8').trim();
+const reel=await ok('/api/reels','a','POST',{video,text:'My clip',alt:'Pink background',videoReviewed:true,audienceConfirmed:true,privacyReviewed:true});
+assert.equal(env.objects.size,1);await pin('a',reel);assert.equal(env.objects.size,1);
+assert.ok((await profile('b')).find(p=>p.id===reel.id).profilePinned);
+assert.ok(!(await profile('d')).some(p=>p.id===reel.id));
+assert.equal((await req('/api/profile-pins/'+reel.id,'b','POST',{active:true,reviewed:true})).status,404);
+await ok('/api/reels/owner','a','POST',{enabled:false});
+assert.ok(!(await profile('b')).some(p=>p.id===reel.id));
+const unavailable=(await ok('/api/profile-pins','a')).pins.find(p=>p.post===reel.id);assert.equal(unavailable.visible,false);assert.equal(unavailable.body,null);await pin('a',reel,false);
+await ok('/api/connection/'+b.id,'a','POST',{action:'remove'});assert.ok(!(await profile('b')).some(p=>p.id===s.id));
+let bad=false;try{await env.pg.query('INSERT INTO profile_pins(owner,post,slot,created) VALUES($1,$2,1,1)',[b.id,reel.id])}catch(e){bad=true}assert.equal(bad,true);
+const access=(await env.pg.query("SELECT relrowsecurity,has_table_privilege('anon','jourstory.profile_pins','SELECT') AS anon_read,has_table_privilege('authenticated','jourstory.profile_pins','SELECT') AS auth_read FROM pg_class WHERE oid='jourstory.profile_pins'::regclass")).rows[0];assert.deepEqual(access,{relrowsecurity:true,anon_read:false,auth_read:false});
+await ok('/api/account','a','DELETE',{confirm:'DELETE'});assert.equal((await env.pg.query('SELECT * FROM profile_pins')).rows.length,0);
+await env.pg.close();
+console.log('Verified own-only profile pins, cap, order, no duplicates, original audiences, nonfollower metadata denial, no media copying, reel pause, moderation removal, export/deletion and RLS.');
