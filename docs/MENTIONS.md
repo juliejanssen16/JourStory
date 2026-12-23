@@ -1,0 +1,7 @@
+# Private, scoped @mentions
+
+Type @ and start a username, or use Tag someone. Suggestions come only from the approved audience or accepted group roster. Select by touch, click or arrow keys and Enter. Resolved eligible handles become links; unknown text does not notify anyone. Up to five distinctive handles per item. Posts and reel captions, comments/replies, group messages and optional reel repost tags are supported. Repost optional tags are @handles separated by spaces, not new free-form captions, and never broaden the original/poster audience intersection.
+
+Tagging creates a private Activity entry for the eligible target only, with a direct link to the post, comment, tagged repost or group message. No extra OS push event or provider is introduced; existing group message notifications and other device preferences remain unchanged. Current source and target visibility is rechecked on every read, including group acceptance and expiry, hidden content, blocked connections and pauses. A deleted source removes mention metadata and notices by FK. Repeated edits don't re-notify the same member; additional hourly caps suppress notification storms. Old inactive edit metadata is pruned with existing maintenance. Export includes eligible mentions; no browser DB privileges.
+
+Run node scripts/mentions-test.mjs, node scripts/mentions-ui-test.mjs, npm run build and npm run validate with synthetic accounts. This does not deploy or test actual browser/device delivery.

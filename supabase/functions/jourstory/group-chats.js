@@ -1,3 +1,4 @@
+import {syncMentions,mentionMaps,attachMentions} from './mentions.js';
 /* Private fixed-roster groups. */
 const gcIcons=new Set(['heart','flower','star','moon','sparkle','coffee','rainbow','friends']);
 const gcId=v=>typeof v==='string'&&/^[a-f0-9-]{36}$/.test(v);
@@ -114,6 +115,7 @@ export async function groupChatRoute(request,env,me,terms,helpers){
   const summary=gcSummary(g,t);
   if(summary.state==='closed')return gcReply({group:summary,roster:[],messages:[]});
   const roster=await gcRoster(db,gid),messages=summary.state==='active'&&g.accepted_at?await gcRows(db,'SELECT id,author,body,gif_id,created,expires FROM chat_group_messages WHERE group_id=? AND expires>? AND hidden=0 ORDER BY created DESC,id DESC LIMIT 100',gid,t):[];
+  attachMentions(messages,await mentionMaps(db,id,'group',messages.map(m=>m.id)));
   const reactions=await gcReactionRows(db,id,gid,messages.map(m=>m.id));
   for(const m of messages)m.reactions=gcReactionList(reactions,m.id);
   const fresh=await gcGroup(db,id,gid);if(gcState(fresh,Date.now())==='closed')return gcReply({group:{id:gid,state:'closed'},roster:[],messages:[]});
@@ -144,6 +146,7 @@ export async function groupChatRoute(request,env,me,terms,helpers){
   if(await gcLimit(db,id,'dm-send',40)||await gcLimit(db,id,'dm-minute',8,60000))return gcError('Please slow down and try again later.',429);
   const when=Date.now(),mid=crypto.randomUUID();
   await gcRun(db,'INSERT INTO chat_group_messages(id,group_id,author,body,gif_id,created,expires) VALUES(?,?,?,?,?,?,?)',mid,gid,id,message,d.gifId||null,when,when+30*gcDay);
+  await syncMentions(db,id,'group',mid,message,null,null,mid);
   await gcSignal(db,env,roster.map(r=>r.id));return gcReply({ok:true,id:mid},201);
  }
  if(action==='reaction'){

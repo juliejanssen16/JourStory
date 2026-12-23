@@ -1,0 +1,17 @@
+/* Calm transitional placeholders, no private-content preloading. */
+.loading-view{min-height:300px;display:grid;align-content:start;gap:14px}
+.loading-view .page-head{margin-bottom:4px}
+.loading-view .loading-caption{display:flex;align-items:center;gap:9px;color:var(--muted);font-size:.87rem}
+.loading-skeleton{position:relative;overflow:hidden;padding:18px;display:grid;gap:13px;pointer-events:none}
+.loading-skeleton .skeleton-top{display:flex;align-items:center;gap:10px}
+.loading-skeleton .skeleton-avatar{width:42px;height:42px;border-radius:50%;background:var(--soft);flex:none}
+.loading-skeleton .skeleton-lines{display:grid;gap:8px;flex:1}
+.loading-skeleton .skeleton-line{height:12px;border-radius:9px;background:var(--soft)}
+.loading-skeleton .skeleton-line.short{width:43%}
+.loading-skeleton .skeleton-line.medium{width:68%}
+.loading-skeleton .skeleton-line.long{width:91%}
+.loading-skeleton .skeleton-body{display:grid;gap:10px;margin-block:8px}
+.loading-skeleton::after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(100deg,transparent 30%,var(--card) 50%,transparent 70%);opacity:.28;transform:translateX(-100%);animation:loading-sweep 1.65s ease-in-out infinite}
+@keyframes loading-sweep{to{transform:translateX(100%)}}
+body.comfort .loading-skeleton::after{animation:none}
+@media(prefers-reduced-motion:reduce){.loading-skeleton::after{animation:none}}

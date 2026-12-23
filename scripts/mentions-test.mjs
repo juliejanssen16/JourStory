@@ -1,0 +1,48 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {handler} from '../supabase/functions/jourstory/core.js';
+import {mentionHandles} from '../supabase/functions/jourstory/mentions.js';
+import {makeEnv} from './postgres-test-env.mjs';
+const env=await makeEnv(),policy={version:'2026-12-22-safety-5',ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,privacyReviewed:true};
+const ident=a=>a?{id:a,email:a==='a'?'owner@example.test':a+'@example.test',emailConfirmed:true}:null;
+async function req(path,a,method='GET',d){const r=await handler(new Request('https://jourstory.test'+path,{method,headers:method==='GET'?{}:{'content-type':'application/json','x-jourstory':'1','origin':'https://jourstory.test'},body:method==='GET'?undefined:JSON.stringify(d)}),env,ident(a));return {status:r.status,data:await r.json()}}
+const ok=async(...x)=>{const r=await req(...x);assert.ok(r.status<300,JSON.stringify(r));return r.data};
+const make=async a=>(await ok('/api/profile',a,'POST',{handle:'test_'+a,display_name:'Test '+a,...policy})).profile;const a=await make('a'),b=await make('b'),c=await make('c'),d=await make('d');
+async function follow(x,y,p,q){const code=(await ok('/api/connection-code',y,'POST',{action:'generate'})).code;await ok('/api/follow/'+q.id,x,'POST',{active:true,code});await ok('/api/connection/'+p.id,y,'POST',{action:'approve'});}
+for(const [x,y,p,q] of [['b','a',b,a],['a','b',a,b],['c','a',c,a],['a','c',a,c],['d','a',d,a]])await follow(x,y,p,q);
+await env.pg.query("UPDATE signup_control SET mode='invite',controller_reviewed_at=1,controller_review_version=policy_version,safety_checked_at=$1 WHERE slot=1",[Date.now()]);
+assert.deepEqual(mentionHandles('hi @TEST_B @test_b, @test_c, foo@test_d.nl @xx'),['test_b','test_c']);
+const picker=await ok('/api/mentions?scope=post&audience=selected&recipients='+b.id+'&q=test_','a');assert.deepEqual(picker.people.map(x=>x.id),[b.id]);
+const post=(await ok('/api/posts','a','POST',{text:'Hello @test_b @test_b, @test_c and @ghost',privacyReviewed:true,audience:'selected',recipients:[b.id],audienceConfirmed:true})).id;
+const row=(await ok('/api/post/'+post,'b')).post;assert.deepEqual(row.mentions,[{id:b.id,handle:'test_b'}]);assert.equal((await req('/api/post/'+post,'c')).status,404);
+const activity=async(actor,kind)=> (await ok('/api/activity',actor)).notices.filter(n=>n.kind===kind);
+assert.equal((await activity('b','mention-post')).length,1);assert.equal((await activity('c','mention-post')).length,0);
+const edit={text:'Updated @test_b @test_c',revision:1,confirmEdit:true,privacyReviewed:true};await ok('/api/post/'+post+'/edit','a','POST',edit);assert.equal((await activity('b','mention-post')).length,1);
+await env.pg.query('UPDATE posts SET edited_at=0 WHERE id=$1',[post]);
+await ok('/api/post/'+post+'/edit','a','POST',{...edit,text:'No tag now',revision:2});assert.equal((await activity('b','mention-post')).length,0);
+await env.pg.query('UPDATE posts SET edited_at=0 WHERE id=$1',[post]);
+await ok('/api/post/'+post+'/edit','a','POST',{...edit,text:'Return @test_b',revision:3});assert.equal((await activity('b','mention-post')).length,1);
+const comment=(await ok('/api/post/'+post+'/comments','b','POST',{text:'Hi @test_a and @test_c',privacyReviewed:true,revision:4})).id;
+assert.deepEqual((await ok('/api/post/'+post+'/comments','a')).comments.find(x=>x.id===comment).mentions,[{id:a.id,handle:'test_a'}]);
+assert.equal((await activity('a','mention-comment')).length,1);assert.equal((await activity('c','mention-comment')).length,0);
+await ok('/api/dm/owner','a','POST',{enabled:true,reviewed:true,monitor:true,knownAdults:true});
+for(const actor of ['a','b','c','d'])await ok('/api/dm/preference',actor,'POST',{enabled:true,reviewed:true});
+const gid=(await ok('/api/groups','a','POST',{name:'Friends',icon:'heart',members:[b.id,c.id],reviewed:true,privacyReviewed:true})).id;
+assert.equal((await ok('/api/mentions?scope=group&ref='+gid+'&q=test_','b')).people.length,0);
+for(const actor of ['b','c']){const g=await ok('/api/groups/'+gid,actor);await ok('/api/groups/'+gid+'/accept',actor,'POST',{reviewed:true,rosterKey:g.rosterKey})}
+assert.deepEqual((await ok('/api/mentions?scope=group&ref='+gid+'&q=test_','b')).people.map(x=>x.id),[a.id,c.id]);
+assert.equal((await ok('/api/mentions?scope=group&ref='+gid+'&q=test_','d')).people.length,0);
+const message=(await ok('/api/groups/'+gid+'/send','b','POST',{text:'Hi @test_c @test_d',privacyReviewed:true})).id;
+assert.deepEqual((await ok('/api/groups/'+gid,'c')).messages[0].mentions,[{id:c.id,handle:'test_c'}]);assert.equal((await activity('c','mention-group'))[0].mention_group,gid);assert.equal((await activity('c','mention-group'))[0].mention_message,message);assert.equal((await activity('d','mention-group')).length,0);
+await ok('/api/groups/'+gid+'/delete-message','b','POST',{id:message,confirm:true});assert.equal((await activity('c','mention-group')).length,0);
+await follow('c','b',c,b);await follow('d','b',d,b);
+await ok('/api/reels/owner','a','POST',{enabled:true,reviewed:true,bounds:true,monitor:true});
+const video='data:video/mp4;base64,'+fs.readFileSync(new URL('./fixtures/reel-pink.mp4.base64',import.meta.url),'utf8').trim();
+const reel=(await ok('/api/reels','a','POST',{video,text:'Pink clip',alt:'Synthetic clip',audienceConfirmed:true,videoReviewed:true,privacyReviewed:true,repostAllowed:true})).id;
+await ok('/api/reels/'+reel+'/repost','b','POST',{active:true,reviewed:true,revision:1,note:'@test_c @test_d @ghost'});
+const repost=(await ok('/api/post/'+reel+'?repostBy='+b.id,'c')).post;assert.deepEqual(repost.repostedBy.mentions,[{id:c.id,handle:'test_c'},{id:d.id,handle:'test_d'}]);
+assert.equal((await activity('c','mention-repost')).length,1);assert.equal((await activity('d','mention-repost')).length,1);
+await ok('/api/reels/'+reel+'/repost','b','POST',{active:false});assert.equal((await activity('c','mention-repost')).length,0);
+await ok('/api/block/'+a.id,'b','POST',{active:true});assert.equal((await activity('b','mention-post')).length,0);
+const priv=(await env.pg.query("SELECT relrowsecurity,has_table_privilege('anon','jourstory.content_mentions','SELECT') AS anon_access,has_table_privilege('authenticated','jourstory.content_mentions','SELECT') AS auth_access FROM pg_class WHERE oid='jourstory.content_mentions'::regclass")).rows[0];assert.deepEqual(priv,{relrowsecurity:true,anon_access:false,auth_access:false});
+await env.pg.close();console.log('Verified actual @handles, selected audience, dedup/edit, comment scope, accepted non-mutual group, direct notice identifiers, repost visibility and deletion/block revocation, RLS.');

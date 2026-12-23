@@ -1,6 +1,6 @@
 // Optional per-device Web Push. No names, message text, URLs to private objects,
 // tracking pixels or identifiers in the notification payload.
-const PUSH_CATEGORIES=['messages','comments','reactions','connections','edits'];
+const PUSH_CATEGORIES=['messages','comments','reactions','connections','edits','subscriptions'];
 const PUSH_CONSENT_LEGACY='2026-12-23-device-1',PUSH_CONSENT='2026-12-23-device-2',PUSH_DAY=86400000,PUSH_TTL=30*PUSH_DAY;
 const pushFirst=(db,s,...p)=>db.prepare(s).bind(...p).first();
 const pushRows=async(db,s,...p)=>(await db.prepare(s).bind(...p).all()).results||[];
@@ -41,7 +41,7 @@ async function pushDmGate(db){
  const g=await pushFirst(db,'SELECT enabled,reviewed_at FROM dm_control WHERE slot=1');return !!g?.enabled&&!!g.reviewed_at;
 }
 async function pushCounts(db,id,terms,t=Date.now()){
- const a=await pushFirst(db,`SELECT count(*) AS n FROM notices n JOIN profiles u ON u.id=n.actor WHERE n.target=? AND n.seen=0 AND member_visible(?,u.id) AND (n.kind<>'story-like' OR story_like_notice_visible(n.target,n.actor,n.story)) AND (n.kind<>'edit-review' OR EXISTS(SELECT 1 FROM post_edit_reviews er WHERE er.post=n.post AND er.actor=n.target AND er.expires>?)) AND (n.post IS NULL OR EXISTS(SELECT 1 FROM posts p WHERE p.id=n.post AND p.hidden=0 AND post_visible(?,p.id) AND (n.kind='edit-review' OR post_comment_visible(?,u.id,p.id)) AND (n.comment_id IS NULL OR comment_thread_visible(?,n.comment_id,p.author))))`,id,id,t,id,id,id);
+ const a=await pushFirst(db,`SELECT count(*) AS n FROM notices n JOIN profiles u ON u.id=n.actor WHERE n.target=? AND n.seen=0 AND member_visible(?,u.id) AND (n.mention_id IS NULL OR mention_visible(n.target,n.mention_id)) AND (n.kind<>'story-like' OR story_like_notice_visible(n.target,n.actor,n.story)) AND (n.kind NOT IN ('subscribed-post','subscribed-story') OR bell_notice_visible(n.target,n.actor,n.kind,n.post,n.story)) AND (n.kind<>'edit-review' OR EXISTS(SELECT 1 FROM post_edit_reviews er WHERE er.post=n.post AND er.actor=n.target AND er.expires>?)) AND (n.mention_id IS NOT NULL OR n.post IS NULL OR EXISTS(SELECT 1 FROM posts p WHERE p.id=n.post AND p.hidden=0 AND post_visible(?,p.id) AND (n.kind='edit-review' OR post_comment_visible(?,u.id,p.id)) AND (n.comment_id IS NULL OR comment_thread_visible(?,n.comment_id,p.author))))`,id,id,t,id,id,id);
  const f=await pushFirst(db,'SELECT count(*) AS n FROM follow_requests WHERE target=? AND created>? AND member_visible(?,actor)',id,t-30*PUSH_DAY,id);
  const m=await pushDmGate(db)?await pushFirst(db,`SELECT count(*) AS n FROM direct_messages m JOIN profiles p ON p.id=m.author JOIN profiles r ON r.id=m.recipient WHERE m.recipient=? AND NOT m.seen AND m.hidden=0 AND m.expires>? AND p.dm_enabled AND r.dm_enabled AND p.age_confirmed=1 AND p.accepted_version=? AND approved_viewer(?,p.id) AND approved_viewer(p.id,?)`,id,t,terms,id,id):null;
  const groups=await pushDmGate(db)?await pushFirst(db,"SELECT count(*) AS n FROM chat_group_messages m JOIN chat_groups g ON g.id=m.group_id JOIN chat_group_members u ON u.group_id=g.id WHERE u.profile_id=? AND u.accepted_at IS NOT NULL AND m.author<>? AND m.hidden=0 AND m.expires>? AND m.created>u.last_read AND g.opened IS NOT NULL AND group_roster_eligible(g.id) AND (SELECT mode='invite' FROM signup_control WHERE slot=1)",id,id,t):null;
@@ -50,7 +50,7 @@ async function pushCounts(db,id,terms,t=Date.now()){
 }
 export async function pushExport(env,profile){
  if(!profile)return [];
- return pushRows(env.DB,'SELECT id,categories,consent_version,consent_at,expires FROM push_devices WHERE profile_id=? AND (expires IS NULL OR expires>?) ORDER BY consent_at DESC',profile.id,Date.now());
+ return pushRows(env.DB,'SELECT id,categories,consent_version,consent_at,expires,show_types,message_previews,preview_choice_at FROM push_devices WHERE profile_id=? AND (expires IS NULL OR expires>?) ORDER BY consent_at DESC',profile.id,Date.now());
 }
 export async function pushWithdraw(request,env,profile){
  if(!profile)return pushError('No profile available.',404);
@@ -65,10 +65,19 @@ export async function pushRoute(request,env,profile,terms){
  const db=env.DB,id=profile.id,path=new URL(request.url).pathname,t=Date.now(),method=request.method;
  const available=pushReady(env)&&await pushGate(db,env);
  if(path==='/api/push/status'&&method==='GET'){
-  const devices=await pushRows(db,'SELECT id,endpoint_hash,categories,consent_version,expires FROM push_devices WHERE profile_id=? AND (expires IS NULL OR expires>?) ORDER BY consent_at DESC',id,t);
-  return pushJson({available,publicKey:available?env.PUSH_PUBLIC_KEY:null,version:PUSH_CONSENT,devices,counts:await pushCounts(db,id,terms,t)});
+  const devices=await pushRows(db,'SELECT id,endpoint_hash,categories,consent_version,expires,show_types,message_previews,preview_choice_at FROM push_devices WHERE profile_id=? AND (expires IS NULL OR expires>?) ORDER BY consent_at DESC',id,t);
+  return pushJson({available,publicKey:available?env.PUSH_PUBLIC_KEY:null,version:PUSH_CONSENT,devices,counts:await pushCounts(db,id,terms,t),popups:await pushPopupSnapshot(db,env,profile,terms,t)});
  }
  if(!available)return pushError('Device notifications are not enabled yet.',503);
+ if(path==='/api/push/message-preview'&&method==='POST'){
+  let d;try{d=await request.json()}catch{return pushError('Invalid request.')}
+  if(!pushId(d.id)||!pushEndpoint(d.endpoint)||typeof d.messagePreviews!=='boolean'||d.reviewed!==true)return pushError('Review the lock-screen choice and save it for this device.');
+  const device=await pushFirst(db,'SELECT id,message_previews,preview_choice_at FROM push_devices WHERE id=? AND profile_id=? AND endpoint_hash=? AND (expires IS NULL OR expires>?) FOR UPDATE',d.id,id,await pushDigest(d.endpoint),t);
+  if(!device)return pushError('This device notification registration is unavailable.',404);
+  const choice=device.preview_choice_at!==null&&device.message_previews===d.messagePreviews?device.preview_choice_at:t;
+  await pushRun(db,'UPDATE push_devices SET message_previews=?,preview_choice_at=? WHERE id=? AND profile_id=?',d.messagePreviews,choice,d.id,id);
+  return pushJson({id:d.id,messagePreviews:d.messagePreviews,previewChoiceAt:choice});
+ }
  if(path==='/api/push/test'&&method==='POST'){
   let d;try{d=await request.json()}catch{return pushError('Invalid request.')}
   if(!pushId(d.id))return pushError('Choose this device.');
@@ -84,21 +93,26 @@ export async function pushRoute(request,env,profile,terms){
   let d;try{d=await request.json()}catch{return pushError('Invalid request.')}
   const persistent=d?.version===PUSH_CONSENT&&d.keepEnabled===true;
   const legacy=d?.version===PUSH_CONSENT_LEGACY&&d.keepEnabled!==true;
-  if(d?.consent!==true||(!persistent&&!legacy)||!Array.isArray(d.categories)||!d.categories.length||d.categories.length>5||!d.categories.every(c=>PUSH_CATEGORIES.includes(c)))return pushError('Choose notification types, confirm the current permission and refresh JourStory if needed.');
+  if(d?.consent!==true||(!persistent&&!legacy)||!Array.isArray(d.categories)||!d.categories.length||d.categories.length>6||!d.categories.every(c=>PUSH_CATEGORIES.includes(c))||(!persistent&&(d.showTypes===true||d.categories.includes('subscriptions')))||(d.showTypes!==undefined&&typeof d.showTypes!=='boolean')||(d.messagePreviews!==undefined&&(typeof d.messagePreviews!=='boolean'||d.previewReviewed!==true||!persistent)))return pushError('Choose notification types, confirm the current permission and refresh JourStory if needed.');
   const sub=await pushSubscription(d.subscription);if(!sub)return pushError('This browser notification service is not supported.');
   const hash=await pushDigest(sub.endpoint),categories=[...new Set(d.categories)];
   await pushFirst(db,'SELECT pg_advisory_xact_lock(4921290005)');
   await pushRun(db,'DELETE FROM push_devices WHERE expires<=?',t);
-  const old=await pushFirst(db,'SELECT id,profile_id,consent_version,last_sent,day_start,day_count FROM push_devices WHERE endpoint_hash=?',hash);
+  const old=await pushFirst(db,'SELECT id,profile_id,consent_version,last_sent,day_start,day_count,categories,show_types,message_previews,preview_choice_at FROM push_devices WHERE endpoint_hash=?',hash);
   if(old&&old.profile_id!==id)return pushError('This browser notification registration belongs to another account. Disable it in the browser first.',409);
   // Old browser code must not silently change a registration with new consent.
-  if(old?.consent_version===PUSH_CONSENT&&!persistent)return pushError('Refresh JourStory before changing this device’s notification preferences.',409);
+  if((old?.consent_version===PUSH_CONSENT&&!persistent)||(old?.message_previews&&d.messagePreviews===undefined))return pushError('Refresh JourStory before changing this device’s notification preferences.',409);
   const count=await pushFirst(db,'SELECT count(*) AS n FROM push_devices WHERE profile_id=?',id);
   if(!old&&Number(count.n)>=3)return pushError('You can enable up to three devices. Disable one first.',409);
   // One subscription per browser. Re-saving cannot reset abuse caps.
   const device=old?.id||crypto.randomUUID(),consentVersion=persistent?PUSH_CONSENT:PUSH_CONSENT_LEGACY,expires=persistent?null:t+PUSH_TTL;
-  await pushRun(db,`INSERT INTO push_devices(id,profile_id,endpoint_hash,subscription_cipher,categories,consent_version,consent_at,expires) VALUES(?,?,?,?,string_to_array(?::text, ','),?,?,?) ON CONFLICT(id) DO UPDATE SET subscription_cipher=EXCLUDED.subscription_cipher,categories=EXCLUDED.categories,consent_version=EXCLUDED.consent_version,consent_at=EXCLUDED.consent_at,expires=EXCLUDED.expires`,device,id,hash,await pushEncrypt(env,device,sub),categories.join(','),consentVersion,t,expires);
-  return pushJson({id:device,expires,consentVersion,categories});
+  // Old clients do not offer the new controls: retain prior explicit choices rather than widening or silently clearing them.
+  const showTypes=d.showTypes===undefined?!!old?.show_types:d.showTypes===true;
+  const messagePreviews=d.messagePreviews===undefined?!!old?.message_previews:d.messagePreviews===true;
+  const previewChoiceAt=d.messagePreviews===undefined?(old?.preview_choice_at??null):(old?.preview_choice_at!=null&&old.message_previews===messagePreviews?old.preview_choice_at:t);
+  if(d.showTypes===undefined&&old?.categories?.includes('subscriptions')&&!categories.includes('subscriptions'))categories.push('subscriptions');
+  await pushRun(db,`INSERT INTO push_devices(id,profile_id,endpoint_hash,subscription_cipher,categories,consent_version,consent_at,expires,show_types,message_previews,preview_choice_at) VALUES(?,?,?,?,string_to_array(?::text, ','),?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET subscription_cipher=EXCLUDED.subscription_cipher,categories=EXCLUDED.categories,consent_version=EXCLUDED.consent_version,consent_at=EXCLUDED.consent_at,expires=EXCLUDED.expires,show_types=EXCLUDED.show_types,message_previews=EXCLUDED.message_previews,preview_choice_at=EXCLUDED.preview_choice_at`,device,id,hash,await pushEncrypt(env,device,sub),categories.join(','),consentVersion,t,expires,showTypes,messagePreviews,previewChoiceAt);
+  return pushJson({id:device,expires,consentVersion,categories,showTypes,messagePreviews,previewChoiceAt});
  }
  return pushError('Not found.',404);
 }
@@ -111,7 +125,7 @@ async function pushEventVisible(db,event,terms,t){
  if(!await pushFirst(db,`SELECT 1 FROM profiles p JOIN profiles a ON a.id=? WHERE p.id=? AND p.age_confirmed=1 AND a.age_confirmed=1 AND p.accepted_version=? AND a.accepted_version=? AND member_visible(?,?) AND member_visible(?,?)`,actor,target,terms,terms,target,actor,actor,target))return false;
  if(source==='test')return target===actor;
  if(source==='follow')return !!await pushFirst(db,'SELECT 1 FROM follow_requests WHERE actor=? AND target=?',actor,target);
- if(source==='notice')return !!await pushFirst(db,`SELECT 1 FROM notices n WHERE n.id=? AND n.target=? AND n.actor=? AND n.seen=0 AND (n.kind<>'story-like' OR story_like_notice_visible(n.target,n.actor,n.story)) AND (n.kind<>'edit-review' OR EXISTS(SELECT 1 FROM post_edit_reviews er WHERE er.post=n.post AND er.actor=n.target AND er.expires>?)) AND (n.post IS NULL OR EXISTS(SELECT 1 FROM posts p WHERE p.id=n.post AND p.hidden=0 AND post_visible(?,p.id) AND (n.kind='edit-review' OR post_comment_visible(?,n.actor,p.id)) AND (n.comment_id IS NULL OR comment_thread_visible(?,n.comment_id,p.author)) AND (n.kind<>'like' OR EXISTS(SELECT 1 FROM likes l WHERE l.post=p.id AND l.actor=n.actor)) AND (n.kind<>'comment-reaction' OR EXISTS(SELECT 1 FROM comment_reactions c WHERE c.comment=n.comment_id AND c.actor=n.actor))))`,ref,target,actor,t,target,target,target);
+ if(source==='notice')return !!await pushFirst(db,`SELECT 1 FROM notices n WHERE n.id=? AND n.target=? AND n.actor=? AND n.seen=0 AND n.mention_id IS NULL AND (n.kind<>'story-like' OR story_like_notice_visible(n.target,n.actor,n.story)) AND (n.kind NOT IN ('subscribed-post','subscribed-story') OR bell_notice_visible(n.target,n.actor,n.kind,n.post,n.story)) AND (n.kind<>'edit-review' OR EXISTS(SELECT 1 FROM post_edit_reviews er WHERE er.post=n.post AND er.actor=n.target AND er.expires>?)) AND (n.post IS NULL OR EXISTS(SELECT 1 FROM posts p WHERE p.id=n.post AND p.hidden=0 AND post_visible(?,p.id) AND (n.kind='edit-review' OR post_comment_visible(?,n.actor,p.id)) AND (n.comment_id IS NULL OR comment_thread_visible(?,n.comment_id,p.author)) AND (n.kind<>'like' OR EXISTS(SELECT 1 FROM likes l WHERE l.post=p.id AND l.actor=n.actor)) AND (n.kind<>'comment-reaction' OR EXISTS(SELECT 1 FROM comment_reactions c WHERE c.comment=n.comment_id AND c.actor=n.actor))))`,ref,target,actor,t,target,target,target);
  if(source==='group-message'){
   if(!await pushDmGate(db))return false;
   return !!await pushFirst(db,"SELECT 1 FROM chat_group_messages m JOIN chat_groups g ON g.id=m.group_id JOIN chat_group_members u ON u.group_id=g.id WHERE m.id=? AND m.author=? AND m.hidden=0 AND m.expires>? AND g.opened IS NOT NULL AND g.closed_at IS NULL AND u.profile_id=? AND u.accepted_at IS NOT NULL AND m.created>u.last_read AND group_roster_eligible(g.id) AND (SELECT mode='invite' FROM signup_control WHERE slot=1)",ref,actor,t,target);
@@ -123,6 +137,23 @@ async function pushEventVisible(db,event,terms,t){
  }
  return false;
 }
+const pushType=(source,notice)=>source==='message'?'message':source==='group-message'?'group-message':source==='dm-reaction'?'reaction':source==='follow'?'follow-request':source==='notice'?({'subscribed-post':'post','subscribed-story':'story','like':'like','story-like':'story-like','comment-reaction':'reaction','comment':'comment','reply':'reply','follow-approved':'follow-approved','edit-review':'edit-review'}[notice]||null):null;
+async function pushPopupSnapshot(db,env,profile,terms,t){
+ const enabled=profile.in_app_popups!==false;if(!enabled||!await pushGate(db,env))return {enabled,items:[]};
+ const id=profile.id,since=t-3*60000,items=[];
+ // Only recent unseen events, and current visibility checked again; no private content or raw names on OS push.
+ const noticeRows=await pushRows(db,"SELECT n.id,n.kind,n.actor,n.post,n.story,n.created,u.handle FROM notices n JOIN profiles u ON u.id=n.actor WHERE n.target=? AND n.seen=0 AND n.mention_id IS NULL AND n.created>? ORDER BY n.created DESC LIMIT 12",id,since);
+ for(const n of noticeRows){const kind=pushType('notice',n.kind);if(kind&&await pushEventVisible(db,{target:id,actor:n.actor,source:'notice',ref:n.id},terms,t))items.push({id:'notice:'+n.id,kind,actor:n.actor,handle:n.handle,post:n.post||null,story:n.story||null,created:n.created});}
+ const followRows=await pushRows(db,'SELECT f.actor,f.created,p.handle FROM follow_requests f JOIN profiles p ON p.id=f.actor WHERE f.target=? AND f.created>? ORDER BY f.created DESC LIMIT 5',id,since);
+ for(const f of followRows)if(await pushEventVisible(db,{target:id,actor:f.actor,source:'follow',ref:f.actor},terms,t))items.push({id:'follow:'+f.actor+':'+f.created,kind:'follow-request',actor:f.actor,handle:f.handle,created:f.created});
+ if(await pushDmGate(db)&&profile.dm_enabled){
+  const messages=await pushRows(db,'SELECT m.id,m.author,m.created,p.handle FROM direct_messages m JOIN profiles p ON p.id=m.author WHERE m.recipient=? AND NOT m.seen AND m.hidden=0 AND m.expires>? AND m.created>? ORDER BY m.created DESC LIMIT 8',id,t,since);
+  for(const m of messages)if(await pushEventVisible(db,{target:id,actor:m.author,source:'message',ref:m.id},terms,t))items.push({id:'message:'+m.id,kind:'message',actor:m.author,handle:m.handle,created:m.created});
+  const groups=await pushRows(db,'SELECT m.id,m.author,m.created,m.group_id,p.handle FROM chat_group_messages m JOIN profiles p ON p.id=m.author JOIN chat_group_members u ON u.group_id=m.group_id WHERE u.profile_id=? AND u.accepted_at IS NOT NULL AND m.author<>? AND m.hidden=0 AND m.expires>? AND m.created>? AND m.created>u.last_read ORDER BY m.created DESC LIMIT 8',id,id,t,since);
+  for(const m of groups)if(await pushEventVisible(db,{target:id,actor:m.author,source:'group-message',ref:m.id},terms,t))items.push({id:'group-message:'+m.id,kind:'group-message',actor:m.author,handle:m.handle,group:m.group_id,created:m.created});
+ }
+ return {enabled,items:items.sort((a,b)=>Number(b.created)-Number(a.created)).slice(0,12)};
+}
 // Claim inside a short transaction. Consume events at most once, even across function
 // workers. No retries on provider failure: unread items remain visible in JourStory.
 // The queue is a best-effort wake signal, not a second message store.
@@ -133,22 +164,70 @@ export async function pushClaim(env,terms,testDevice=null){
  const out=[];
  for(const event of events){
   if(event.created<t-120000||!await pushEventVisible(db,event,terms,t))continue;
-  const devices=await pushRows(db,`SELECT id,profile_id,subscription_cipher FROM push_devices WHERE profile_id=? AND (expires IS NULL OR expires>?) AND consent_at<=? AND consent_version IN (?,?) AND ?=ANY(categories) AND (?<>'test' OR id=?) AND last_sent<=? AND (day_start<=? OR day_count<120) FOR UPDATE SKIP LOCKED`,event.target,t,event.created,PUSH_CONSENT_LEGACY,PUSH_CONSENT,event.category,event.source,event.ref,t-10000,t-PUSH_DAY);
+  const devices=await pushRows(db,`SELECT id,profile_id,subscription_cipher,show_types,message_previews,preview_choice_at FROM push_devices WHERE profile_id=? AND (expires IS NULL OR expires>?) AND consent_at<=? AND consent_version IN (?,?) AND ?=ANY(categories) AND (?<>'test' OR id=?) AND last_sent<=? AND (day_start<=? OR day_count<120) FOR UPDATE SKIP LOCKED`,event.target,t,event.created,PUSH_CONSENT_LEGACY,PUSH_CONSENT,event.category,event.source,event.ref,t-10000,t-PUSH_DAY);
   if(!devices.length)continue;
   const counts=await pushCounts(db,event.target,terms,t);
   const route=['message','dm-reaction','group-message'].includes(event.source)?'messages':event.source==='follow'?'connections':'activity';
+  const noticeKind=event.source==='notice'?(await pushFirst(db,'SELECT kind FROM notices WHERE id=?',event.ref))?.kind:null;
+  const kind=pushType(event.source,noticeKind);
   for(const device of devices){
    try{
     const subscription=await pushDecrypt(env,device.id,device.subscription_cipher);
     if(!pushEndpoint(subscription.endpoint))continue;
     await pushRun(db,'UPDATE push_devices SET last_sent=?,day_count=CASE WHEN day_start<=? THEN 1 ELSE day_count+1 END,day_start=CASE WHEN day_start<=? THEN ? ELSE day_start END WHERE id=?',t,t-PUSH_DAY,t-PUSH_DAY,t,device.id);
-    out.push({id:device.id,profileId:device.profile_id,subscription,payload:{v:1,route,badge:counts.total,...(event.source==='test'?{test:true}:{})}});
+    // Do not retrieve, cache or persist private text while claiming queued events. Only a strictly
+    // post-consent message reference may be used for a just-before-delivery preview.
+    const previewEvent=device.message_previews&&device.preview_choice_at!=null&&Number(device.preview_choice_at)<Number(event.created)&&['message','group-message'].includes(event.source)?{target:event.target,actor:event.actor,source:event.source,ref:event.ref,created:Number(event.created)}:null;
+    out.push({id:device.id,profileId:device.profile_id,subscription,...(previewEvent?{previewEvent}:{}),payload:{v:1,route,badge:counts.total,...(event.source==='test'?{test:true}:{}),...(device.show_types&&kind?{kind}: {})}});
    }catch{/* Corrupt registration is never sent. */}
   }
  }
  return out;
 }
 
+// Preview body is an ephemeral, bounded plaintext snippet, read only immediately before
+// encryption. No asset reference, raw URLs, control characters or obvious access tokens.
+export function pushPreviewText(raw){
+ if(typeof raw!=='string')return '';
+ let text=raw.replace(/[\p{Cc}\p{Cf}]/gu,' ')
+  .replace(/(?:[a-z][a-z0-9+.-]*:\/\/|(?:www\.|mailto:|data:|blob:|file:|javascript:)|\/media\/)[^\s]+/gi,'[link hidden]')
+  .replace(/\b[a-z0-9._%+-]+@[a-z0-9.-]+/gi,'[contact hidden]')
+  .replace(/\b(?:[a-z0-9-]+\.)+[a-z]{2,63}(?:[/?#][^\s]*)?/gi,'[link hidden]')
+  .replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:[/?#][^\s]*)?/g,'[link hidden]')
+  .replace(/\b(?:avatars|banners|posts|stories|reels|art|scrapbooks)\/[a-z0-9_-]+/gi,'[media hidden]')
+  .replace(/\b(?:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[a-z0-9_-]{24,})\b/gi,'[hidden]')
+  .replace(/\s+/g,' ').trim();
+ const points=Array.from(text);return points.length>100?points.slice(0,99).join('')+'…':text;
+}
+export async function pushPrepareForDelivery(item,env,terms){
+ const event=item.previewEvent;if(!event)return item;
+ const db=env.DB,t=Date.now();
+ if(!await pushGate(db,env)||event.created<t-120000||!await pushEventVisible(db,event,terms,t))return null;
+ const device=await pushFirst(db,"SELECT endpoint_hash,show_types,message_previews,preview_choice_at FROM push_devices WHERE id=? AND profile_id=? AND (expires IS NULL OR expires>?) AND consent_at<=? AND consent_version IN (?,?) AND 'messages'=ANY(categories)",item.id,item.profileId,t,event.created,PUSH_CONSENT_LEGACY,PUSH_CONSENT);
+ if(!device||device.endpoint_hash!==await pushDigest(item.subscription.endpoint))return null;
+ const {previewEvent,...safeItem}=item,payload={...item.payload};
+ if(!device.show_types)delete payload.kind;
+ if(!device.message_previews||device.preview_choice_at==null||Number(device.preview_choice_at)>=event.created)return {...safeItem,payload};
+ // Revalidated device is explicitly opted in before this message was sent; edited messages
+ // get no text preview, and group membership/block/hidden/read boundaries must still hold.
+ const m=event.source==='message'?await pushFirst(db,`SELECT m.body,p.handle FROM direct_messages m JOIN profiles p ON p.id=m.author
+  WHERE m.id=? AND m.author=? AND m.recipient=? AND m.created=? AND m.expires>? AND NOT m.seen AND m.hidden=0 AND m.revision=1 AND m.edited_at IS NULL`,event.ref,event.actor,event.target,event.created,t):
+ event.source==='group-message'?await pushFirst(db,`SELECT m.body,p.handle FROM chat_group_messages m JOIN profiles p ON p.id=m.author JOIN chat_group_members u ON u.group_id=m.group_id JOIN chat_groups g ON g.id=m.group_id
+  WHERE m.id=? AND m.author=? AND m.created=? AND m.expires>? AND m.hidden=0 AND u.profile_id=? AND u.accepted_at IS NOT NULL AND m.created>u.last_read AND g.opened IS NOT NULL AND g.closed_at IS NULL AND group_roster_eligible(g.id)`,event.ref,event.actor,event.created,t,event.target):null;
+ if(!m||!(/^[a-z0-9_]{3,24}$/.test(m.handle)))return {...safeItem,payload};
+ // Verify again after the content read, then return only the bounded snippet to the
+ // immediate encryption call. Already delivered/in-flight pushes cannot be recalled.
+ const finalNow=Date.now();
+ if(!await pushGate(db,env)||!await pushEventVisible(db,event,terms,finalNow))return null;
+ const latest=await pushFirst(db,"SELECT endpoint_hash,show_types,message_previews,preview_choice_at FROM push_devices WHERE id=? AND profile_id=? AND (expires IS NULL OR expires>?) AND consent_at<=? AND consent_version IN (?,?) AND 'messages'=ANY(categories)",item.id,item.profileId,finalNow,event.created,PUSH_CONSENT_LEGACY,PUSH_CONSENT);
+ if(!latest||latest.endpoint_hash!==device.endpoint_hash)return null;
+ if(!latest.show_types)delete payload.kind;
+ if(!latest.message_previews||latest.preview_choice_at==null||Number(latest.preview_choice_at)>=event.created)return {...safeItem,payload};
+ if(event.source==='message'&&!await pushFirst(db,'SELECT 1 FROM direct_messages WHERE id=? AND revision=1 AND edited_at IS NULL',event.ref))return {...safeItem,payload};
+ payload.kind=pushType(event.source,null);
+ payload.preview={handle:m.handle,text:pushPreviewText(m.body)};
+ return {...safeItem,payload};
+}
 // Transport response is deliberately limited to status and known error codes.
 export async function pushSendOne(item,env,generate,fetcher=fetch){
  let details;

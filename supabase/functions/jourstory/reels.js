@@ -1,5 +1,5 @@
 /* Private beta short clips: conservative MP4 validation; no external URLs or transcoding service. */
-const reelLimit=12*1024*1024, reelMaxSeconds=60, reelGlobal=30, reelMember=5, reelMonth=1024**3, reelStorage=240*1024*1024;
+const reelLimit=12*1024*1024, reelMaxSeconds=60, reelGlobal=30, reelMember=30, reelMonth=1024**3, reelStorage=240*1024*1024;
 const reelInvalid=()=>new Error('Choose a standard, non-fragmented H.264 MP4 (optional AAC sound), up to 60 seconds, 1080p and 12 MiB. Export a small MP4 if your camera format is unsupported.');
 export function reelBytes(data){
  if(typeof data!=='string'||!/^data:video\/mp4;base64,[A-Za-z0-9+/]+={0,2}$/.test(data)||data.length>Math.ceil(reelLimit/3)*4+32)throw reelInvalid();

@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import {createECDH,randomBytes} from 'node:crypto';
+import webpush from 'web-push';
+import ece from 'http_ece';
+import {handler} from '../supabase/functions/jourstory/core.js';
+import {pushClaim,pushPrepareForDelivery,pushSendOne,pushPreviewText} from '../supabase/functions/jourstory/push.js';
+import {makeEnv} from './postgres-test-env.mjs';
+const env=await makeEnv(),version='2026-12-22-safety-5',terms={version,ageConfirmed:true,acceptTerms:true,privacyAcknowledged:true,privacyReviewed:true};
+async function req(path,actor=null,method='GET',data){const r=await handler(new Request('https://jourstory.test'+path,{method,headers:method==='GET'?{}:{'content-type':'application/json','x-jourstory':'1','origin':'https://jourstory.test'},body:method==='GET'?undefined:JSON.stringify(data||{})}),env,actor?{id:actor,email:actor==='a'?'owner@example.test':actor+'@example.test',emailConfirmed:true}:null);return {status:r.status,d:await r.json()}}
+const ok=async(...args)=>{const r=await req(...args);assert.ok(r.status<300,JSON.stringify(r));return r.d};
+const create=async(actor)=>(await ok('/api/profile',actor,'POST',{handle:'preview_'+actor,display_name:'Preview '+actor,...terms})).profile;
+const a=await create('a'),b=await create('b'),c=await create('c'),d=await create('d');
+async function follow(from,to,source,target){const code=(await ok('/api/connection-code',to,'POST',{action:'generate'})).code;await ok('/api/follow/'+target.id,from,'POST',{active:true,code});await ok('/api/connection/'+source.id,to,'POST',{action:'approve'});}
+for(const [x,y,p,q] of [['a','b',a,b],['b','a',b,a],['a','c',a,c],['c','a',c,a]])await follow(x,y,p,q);
+await env.pg.query("UPDATE signup_control SET mode='invite',controller_reviewed_at=1,controller_review_version=policy_version,safety_checked_at=$1 WHERE slot=1",[Date.now()]);
+await ok('/api/dm/owner','a','POST',{enabled:true,reviewed:true,monitor:true,knownAdults:true});
+for(const actor of ['a','b','c','d'])await ok('/api/dm/preference',actor,'POST',{enabled:true,reviewed:true});
+const keys=webpush.generateVAPIDKeys();
+Object.assign(env,{PUSH_READY:'1',PUSH_PUBLIC_KEY:keys.publicKey,PUSH_PRIVATE_KEY:keys.privateKey,PUSH_STORAGE_KEY:'b'.repeat(64)});
+const pref={consent:true,version:'2026-12-23-device-2',categories:['messages'],keepEnabled:true};
+function makeSubscription(name){const receiver=createECDH('prime256v1');receiver.generateKeys();const auth=randomBytes(16);return {receiver,auth,subscription:{endpoint:'https://fcm.googleapis.com/fcm/send/preview-synthetic-'+name,keys:{auth:auth.toString('base64url'),p256dh:receiver.getPublicKey().toString('base64url')}}};}
+const bsub=makeSubscription('b'),csub=makeSubscription('c'),asub=makeSubscription('a');
+const old=await ok('/api/push/subscribe','b','POST',{...pref,subscription:bsub.subscription});
+assert.equal(old.messagePreviews,false);assert.equal(old.previewChoiceAt,null);assert.equal(old.expires,null);
+assert.equal((await req('/api/push/subscribe','c','POST',{...pref,subscription:csub.subscription,messagePreviews:true})).status,400);
+const cdevice=await ok('/api/push/subscribe','c','POST',{...pref,subscription:csub.subscription,messagePreviews:true,previewReviewed:true});assert.equal(cdevice.messagePreviews,true);assert.ok(cdevice.previewChoiceAt);
+const adevice=await ok('/api/push/subscribe','a','POST',{...pref,subscription:asub.subscription,messagePreviews:false,previewReviewed:true});assert.equal(adevice.messagePreviews,false);assert.ok(adevice.previewChoiceAt);
+assert.equal((await req('/api/push/message-preview','a','POST',{id:old.id,endpoint:bsub.subscription.endpoint,messagePreviews:true,reviewed:true})).status,404);
+assert.equal((await req('/api/push/message-preview','b','POST',{id:old.id,endpoint:asub.subscription.endpoint,messagePreviews:true,reviewed:true})).status,404);
+assert.equal((await req('/api/push/message-preview','b','POST',{id:old.id,endpoint:bsub.subscription.endpoint,messagePreviews:true})).status,400);
+const choice=(enabled)=>ok('/api/push/message-preview','b','POST',{id:old.id,endpoint:bsub.subscription.endpoint,messagePreviews:enabled,reviewed:true});
+const send=async(text)=>{await ok('/api/dm/'+b.id,'a','POST',{text,privacyReviewed:true});return (await ok('/api/dm/'+b.id,'a')).messages.at(-1).id;};
+const claim=async()=>{const out=await pushClaim(env,version);return out.find(x=>x.profileId===b.id)};
+const reset=async()=>{await env.pg.query('UPDATE push_devices SET last_sent=0');await env.pg.query('DELETE FROM push_events')};
+await reset();await send('Old queued secret');const saved=await choice(true);assert.ok(saved.previewChoiceAt);assert.equal(saved.messagePreviews,true);
+let item=await claim();assert.ok(item);assert.equal(item.previewEvent,undefined);assert.deepEqual(Object.keys(item.payload).sort(),['badge','route','v'],'Pre-choice queued notifications remain generic');
+assert.ok(!JSON.stringify(item).includes('Old queued secret'));
+let status=(await ok('/api/push/status','b')).devices[0];assert.equal(status.id,old.id);assert.equal(status.expires,null);assert.equal(status.message_previews,true);assert.equal(status.preview_choice_at,saved.previewChoiceAt);
+assert.equal((await ok('/api/export','b')).pushDevices[0].message_previews,true);
+await reset();await send('A new synthetic private message');item=await claim();assert.ok(item.previewEvent);assert.ok(!JSON.stringify(item).includes('A new synthetic private message'),'Claimed events never carry body before revalidation');
+const prepared=await pushPrepareForDelivery(item,env,version);assert.deepEqual(prepared.payload.preview,{handle:'preview_a',text:'A new synthetic private message'});assert.equal(prepared.payload.kind,'message');assert.equal(prepared.previewEvent,undefined);
+let captured;
+const outcome=await pushSendOne(prepared,env,(...args)=>webpush.generateRequestDetails(...args),async(url,request)=>{
+ assert.equal(url,bsub.subscription.endpoint);assert.equal(request.headers.get('content-encoding'),'aes128gcm');
+ const body=Buffer.from(request.body);assert.ok(!body.includes(Buffer.from('A new synthetic private message')));assert.ok(!body.includes(Buffer.from('preview_a')));
+ captured=JSON.parse(ece.decrypt(body,{version:'aes128gcm',privateKey:bsub.receiver,authSecret:bsub.auth}).toString());
+ return new Response(null,{status:201});
+});
+assert.equal(outcome.ok,true);assert.deepEqual(captured.preview,{handle:'preview_a',text:'A new synthetic private message'});assert.equal(captured.kind,'message');
+assert.ok(!Object.hasOwn(captured,'actor'));assert.ok(!Object.hasOwn(captured,'message_id'));
+assert.match(pushPreviewText('Hi example.xyz/path abc@example.test /media/story/abc123 sk_abcdefghijklmnopqrstuvwxyz123456'),/hidden/);
+assert.doesNotMatch(pushPreviewText('Hi example.xyz/path abc@example.test /media/story/abc123 sk_abcdefghijklmnopqrstuvwxyz123456'),/example|abc123|abcdefghijklmnopqrstuvwxyz/);
+assert.equal(Array.from(pushPreviewText('🙂'.repeat(105))).length,100);
+await reset();await send('Disable before delivery');item=await claim();assert.ok(item.previewEvent);await choice(false);
+const disabled=await pushPrepareForDelivery(item,env,version);assert.ok(disabled);assert.equal(disabled.payload.preview,undefined);
+assert.equal((await ok('/api/push/status','b')).devices[0].message_previews,false);
+assert.ok((await ok('/api/push/status','b')).devices[0].preview_choice_at);
+await reset();await send('Queued while hidden');await choice(true);item=await claim();assert.equal(item.previewEvent,undefined);
+await reset();const editId=await send('Original text');item=await claim();await ok('/api/dm-message/'+editId+'/edit','a','POST',{text:'Edited text',privacyReviewed:true,revision:1});
+assert.equal((await pushPrepareForDelivery(item,env,version)).payload.preview,undefined);
+await reset();const deletedId=await send('Removed secret');item=await claim();await ok('/api/dm-message/'+deletedId,'a','DELETE',{});assert.equal(await pushPrepareForDelivery(item,env,version),null);
+await reset();const hiddenId=await send('Hidden secret');item=await claim();await env.pg.query('UPDATE direct_messages SET hidden=1 WHERE id=$1',[hiddenId]);assert.equal(await pushPrepareForDelivery(item,env,version),null);
+await reset();const expiredId=await send('Expired secret');item=await claim();await env.pg.query('UPDATE direct_messages SET expires=$1 WHERE id=$2',[Date.now()-1,expiredId]);assert.equal(await pushPrepareForDelivery(item,env,version),null);
+// Group message preview from an accepted member, no need to mutually follow another non-creator.
+const gid=await ok('/api/groups','a','POST',{name:'Tiny group',icon:'heart',members:[b.id,c.id],reviewed:true,privacyReviewed:true}),path='/api/groups/'+gid.id;
+for(const actor of ['b','c']){const snap=await ok(path,actor);await ok(path+'/accept',actor,'POST',{reviewed:true,rosterKey:snap.rosterKey});}
+await reset();await ok(path+'/send','b','POST',{text:'Synthetic group hello',privacyReviewed:true,gifId:'heart'});const groupItems=await pushClaim(env,version),ci=groupItems.find(x=>x.profileId===c.id),ai=groupItems.find(x=>x.profileId===a.id);
+assert.ok(ci.previewEvent);assert.equal(ai.previewEvent,undefined);assert.ok(!JSON.stringify(groupItems).includes('Synthetic group hello'));
+const groupPrepared=await pushPrepareForDelivery(ci,env,version);assert.deepEqual(groupPrepared.payload.preview,{handle:'preview_b',text:'Synthetic group hello'});assert.equal(groupPrepared.payload.kind,'group-message');assert.ok(!JSON.stringify(groupPrepared.payload).includes('heart'));
+await ok('/api/block/'+c.id,'b','POST',{active:true});assert.equal(await pushPrepareForDelivery(ci,env,version),null,'Group closure blocks pending preview');
+await reset();await env.pg.query("DELETE FROM interaction_limits WHERE kind IN ('dm-send','dm-minute')");await send('Blocked direct');item=await claim();await ok('/api/block/'+b.id,'a','POST',{active:true});assert.equal(await pushPrepareForDelivery(item,env,version),null);
+await env.pg.close();
+console.log('Verified existing/new consent, current-device-only explicit opt-in/out, no pre-consent previews, just-in-time authorized direct/group preview, actual AES128GCM encryption/decryption, no text in queue/claim, redaction/length, and edit/delete/hide/expiry/block revocation.');

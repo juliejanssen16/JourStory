@@ -3,7 +3,7 @@ const dmDrafts=new Map();
 let dmRowsById=new Map(),dmSearchRowsById=new Map(),dmReplyTarget=null,dmPinFingerprint='',dmChatStamp='',dmSearchStamp='';
 let dmPeerId=null,dmRefreshing=false,dmLastPoll=0,dmFingerprint='',dmInboxFingerprint='',dmMutationVersion=0;
 let dmLiveStop=null,dmLivePending=false,dmLiveReady=false,dmReceivedSignal=false,dmLiveGeneration=0,dmSignalTimer=null,dmTypingTimer=null,dmTypingPeer=null,dmTypingLast=0,dmTypingStopTimer=null,dmFastUntil=0;
-const dmRules='Messages are for known adults who mutually follow each other and have enabled messaging. Text and original JourStory GIF stickers only; no uploaded files or external GIF links. Do not send sensitive information, personal contact details, links, sexual or illegal content. Messages are not end-to-end encrypted. Only the participants can view ordinary messages; a reported message is shared with the owner. Messages expire after 30 days. Editing text never extends expiry; your own pins stay private and expire with the messages.';
+const dmRules='Messages are for known adults who mutually follow each other and have enabled messaging. Text and original JourStory GIF stickers only; no uploaded files or external GIF links. Do not send sensitive information, personal contact details, links, sexual or illegal content. Messages are not end-to-end encrypted. Recipients may choose to show your username and a short message preview on their device lock screen. Others near that device may see it. Only the participants can view ordinary messages in JourStory; a reported message is shared with the owner. Messages expire after 30 days. Editing text never extends expiry; your own pins stay private and expire with the messages.';
 function dmOwnerPanel(d){return state.admin?'<section class="panel dm-owner"><h2>Owner: invitation-only messaging</h2><p>Private messages are off until you review the additional safety and privacy assessment. Keep the 100-person, invitation-only known-adult beta and review reports promptly.</p><p><a class="text-button" href="https://github.com/juliejanssen16/JourStory/blob/main/docs/DM-SAFETY-REVIEW.md" target="_blank" rel="noopener noreferrer">Read the messaging safety review ↗</a></p>'+(d.ownerEnabled?'<button type="button" class="danger-button" data-action="dm-owner-off">Pause private messages for everyone</button>':'<form id="dm-owner-form"><label class="legal-check"><input name="reviewed" type="checkbox" required> I reviewed the messaging assessment and accept the operating responsibilities.</label><label class="legal-check"><input name="monitor" type="checkbox" required> I can check reports and act promptly, including pausing messages if I cannot monitor.</label><label class="legal-check"><input name="knownAdults" type="checkbox" required> Only known, invited adults are allowed. I will not enable this for unrestricted signup.</label><button type="submit" class="primary">Enable private messaging</button><p class="error-text" role="alert"></p></form>')+'</section>':''}
 function dmInboxRows(d){
  return d.peers.length?d.peers.map(p=>'<button class="dm-peer" data-action="dm-open" data-id="'+e(p.id)+'">'+avatar(p)+'<span><strong>'+e(p.display_name)+'</strong><small>@'+e(p.handle)+'</small></span>'+(p.unread?'<span class="dm-unread">'+e(p.unread)+' unread</span>':'<span class="fineprint">Open chat</span>')+'</button>').join(''):'<p class="notice-box">No mutual followers have enabled messages yet.</p>';
@@ -21,14 +21,22 @@ async function dmRead(chat){
  if(messages.length)try{await api('/dm/'+chat.peer.id+'/read','POST',{messages});if(typeof pushRefresh==='function')pushRefresh(true)}catch{}
 }
 async function dmLoad(seq){
- const d=await api('/dm');if(seq!==state.seq)return;
+ const actor=state.me?.id,peer=dmPeerId;
+ const current=()=>seq===state.seq&&actor===state.me?.id&&state.view==='messages';
+ if(peer&&!dmGroupId){
+  // The detail endpoint already enforces both enabled accounts, mutual
+  // follow approval, block/pause and invite gates before returning messages.
+  try{
+   const chat=await api('/dm/'+peer);if(!current()||dmPeerId!==peer)return;
+   dmLastPoll=Date.now();dmConversation(chat);void dmStartLive();await dmRead(chat);return;
+  }catch(error){if(!current()||dmPeerId!==peer)return;dmPeerId=null;toast('This conversation is unavailable. Try opening it again.')}
+ }
+ const d=await api('/dm');if(!current())return;
  if(d.available&&d.enabled)void dmStartLive();else dmStopLive();
  if(dmGroupId){if(!d.available||!d.enabled){groupReset();dmView(d);return}await groupLoad(seq);return}
- if(!dmPeerId){dmView(d);return}
- if(!d.available||!d.enabled||!d.peers.some(p=>p.id===dmPeerId)){dmPeerId=null;dmView(d);toast('This conversation is no longer available.');return}
- const chat=await api('/dm/'+dmPeerId);if(seq!==state.seq)return;
- dmConversation(chat);await dmRead(chat);
+ dmView(d);
 }
+
 const dmEmojiNames=[['❤️','Love'],['👍','Like'],['🥰','Care'],['😊','Smile'],['😂','Laugh'],['😮','Wow'],['😢','Sad']];
 function dmReactionButtons(mid,reactions=[],all=false){
  return dmEmojiNames.map(([emoji,title])=>{

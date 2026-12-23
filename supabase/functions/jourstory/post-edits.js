@@ -1,3 +1,4 @@
+import {syncMentions} from './mentions.js';
 // Strong review boundary: likes/saves/reactions move out of public tables, while
 // comments are hidden by the recursive visibility rule until their own author
 // explicitly keeps them. Each decision applies to exactly one current revision.
@@ -62,6 +63,7 @@ export async function updatePostText(env,post,profile,d){
  // Clear stale interaction notices and previous edit-review notice.
  await peRun(db,"DELETE FROM notices WHERE post=? AND kind IN ('like','comment','reply','comment-reaction','edit-review')",post.id);
  await peRun(db,'UPDATE posts SET body=?,revision=?,edited_at=? WHERE id=? AND revision=?',text,next,t,post.id,rev);
+ await syncMentions(db,id,'post',post.id,text,post.id);
  // Private request for every affected member including private saves. No count
  // or recipient list is returned to the author; each member sees their own only.
  const recipients=await peRows(db,'SELECT DISTINCT actor FROM post_edit_reviews WHERE post=? AND expires>? AND post_visible(actor,?)',post.id,t,post.id);

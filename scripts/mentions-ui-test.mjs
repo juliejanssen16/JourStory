@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';import vm from 'node:vm';import fs from 'node:fs';
+const e=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+const listeners={},ctx={e,document:{addEventListener(k,f){listeners[k]=f}},state:{me:{id:'a'},audience:'selected',audienceRecipients:new Set(['b'])},clearTimeout(){},setTimeout(){},URLSearchParams,Event:class{}};
+vm.createContext(ctx);vm.runInContext(fs.readFileSync('web/mentions-ui.js','utf8'),ctx);
+const render=ctx.mentionMarkup('Hi @friend and @ghost <script> foo@friend.com',[{handle:'friend',id:'b'}]);assert.match(render,/data-person="b">@friend<\/button>/);assert.match(render,/@ghost/);assert.match(render,/&lt;script&gt;/);assert.match(render,/foo@friend.com/);assert.equal((render.match(/data-person=/g)||[]).length,1);
+const field={id:'draft',value:'Hello @fr',selectionStart:9,matches(){return true},closest(){return{id:'post-form',matches(){return false}}}};
+assert.equal(ctx.mentionToken(field).query,'fr');const context=ctx.mentionContext(field);assert.equal(context.scope,'post');assert.equal(context.recipients,'b');assert.equal(context.audience,'selected');
+field.value='mail@example';field.selectionStart=12;assert.equal(ctx.mentionToken(field),null);
+field.value='Hello @fr';field.selectionStart=9;field.setRangeText=(val,start,end)=>{field.value=field.value.slice(0,start)+val+field.value.slice(end)};field.removeAttribute=()=>{};field.focus=()=>{};field.dispatchEvent=()=>{};ctx.field=field;ctx.popup={remove(){},querySelectorAll(){return[{dataset:{mentionHandle:'friend'}}]}};
+vm.runInContext("mentionPicker={input:field,popup,index:0}",ctx);
+let prevented=false;listeners.keydown({target:field,key:'Enter',preventDefault(){prevented=true},stopPropagation(){}});assert.equal(prevented,true);assert.equal(field.value,'Hello @friend ');
+console.log('Verified escaped clickable authorized handles, unknown/email text remains plain, selected audience context and keyboard selection insertion.');

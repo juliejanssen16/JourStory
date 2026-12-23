@@ -2,6 +2,13 @@
    background authentication, analytics, or access to private posts/messages. */
 self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
+const notificationTypes={'message':'New private message.','group-message':'New group message.','post':'New post from a profile you follow.','story':'New story from a profile you follow.','like':'New post like.','story-like':'New story like.','reaction':'New reaction.','comment':'New comment.','reply':'New reply.','follow-request':'New follow request.','follow-approved':'Follow request approved.','edit-review':'A post you interacted with was edited.'};
+function privateMessagePreview(data){
+ if(!['message','group-message'].includes(data.kind)||!data.preview||typeof data.preview.handle!=='string'||!(/^[a-z0-9_]{3,24}$/.test(data.preview.handle))||typeof data.preview.text!=='string')return null;
+ const cleaned=data.preview.text.replace(/[\p{Cc}\p{Cf}]/gu,' ').replace(/(?:[a-z][a-z0-9+.-]*:\/\/|www\.|mailto:|data:|blob:|file:|javascript:|\/media\/)[^\s]+/gi,'[link hidden]').replace(/\b[a-z0-9._%+-]+@[a-z0-9.-]+/gi,'[contact hidden]').replace(/\b(?:[a-z0-9-]+\.)+[a-z]{2,63}(?:[/?#][^\s]*)?/gi,'[link hidden]').replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?(?:[/?#][^\s]*)?/g,'[link hidden]').replace(/\b(?:avatars|banners|posts|stories|reels|art|scrapbooks)\/[a-z0-9_-]+/gi,'[media hidden]').replace(/\b(?:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|[a-z0-9_-]{24,})\b/gi,'[hidden]').replace(/\s+/g,' ').trim();
+ const points=Array.from(cleaned),text=points.length>100?points.slice(0,99).join('')+'…':cleaned;
+ return '@'+data.preview.handle+(data.kind==='group-message'?' · Group message: ':': ')+(text||'New message');
+}
 const safeRoute=v=>['messages','activity','connections'].includes(v)?v:'activity';
 self.addEventListener('push',event=>{
  event.waitUntil((async()=>{
@@ -9,7 +16,7 @@ self.addEventListener('push',event=>{
   const route=safeRoute(data.route),badge=Number.isInteger(data.badge)?Math.max(0,Math.min(999,data.badge)):0;
   // Even malformed payloads can never expose arbitrary text or navigate off-site.
   await self.registration.showNotification('JourStory',{
-   body:data.test===true?'Your device notifications are working.':'You have a new update. Open JourStory to catch up.',
+   body:data.test===true?'Your device notifications are working.':privateMessagePreview(data)|| (typeof data.kind==='string'&&Object.hasOwn(notificationTypes,data.kind)?notificationTypes[data.kind]+' Open JourStory to catch up.':'You have a new update. Open JourStory to catch up.'),
    icon:'/app-icon-192.png',badge:'/app-icon-192.png',tag:'jourstory-update',data:{route},renotify:false
   });
   try{if(badge&&self.navigator.setAppBadge)await self.navigator.setAppBadge(badge);else if(!badge&&self.navigator.clearAppBadge)await self.navigator.clearAppBadge()}catch{}

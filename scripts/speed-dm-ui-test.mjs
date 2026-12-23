@@ -1,0 +1,13 @@
+import vm from 'node:vm';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const calls=[],renders=[];let fail=false,resolveSlow;
+const ctx=vm.createContext({document:{hidden:false,querySelector(){return null},addEventListener(){}},window:{},setInterval(){},setTimeout(){},clearTimeout(){},state:{me:{id:'owner'},view:'messages',seq:1},main:{querySelector(){return null}},JSAuth:{},toast(){},api:async(path)=>{calls.push(path);if(path==='/dm/slow')return new Promise(r=>resolveSlow=r);if(path==='/dm/peer'){if(fail)throw Error('Unavailable');return {peer:{id:'peer'},messages:[]}};if(path==='/dm')return {available:true,enabled:true,peers:[]};throw Error('Unexpected')},dmGroupId:null,groupReset(){},groupLoad(){}});
+vm.runInContext(fs.readFileSync('web/dm-ui.js','utf8'),ctx);
+ctx.dmConversation=chat=>renders.push(chat.peer.id);ctx.dmView=()=>renders.push('inbox');ctx.dmRead=async()=>{};ctx.dmStartLive=async()=>{};
+vm.runInContext("dmPeerId='peer'",ctx);await ctx.dmLoad(1);
+assert.deepEqual(calls,['/dm/peer'],'Valid direct conversation needs one request instead of inbox then peer');
+assert.deepEqual(renders,['peer']);
+fail=true;vm.runInContext("dmPeerId='peer'",ctx);await ctx.dmLoad(1);assert.deepEqual(calls.slice(-2),['/dm/peer','/dm']);assert.deepEqual(renders,['peer','inbox']);assert.equal(vm.runInContext('dmPeerId',ctx),null);
+vm.runInContext("dmPeerId='slow'",ctx);const late=ctx.dmLoad(1);ctx.state.seq++;ctx.state.view='home';resolveSlow({peer:{id:'slow'},messages:[]});await late;assert.deepEqual(renders,['peer','inbox'],'Late route responses ignored');
+console.log('Verified authorized direct-chat route opens with one authenticated read rather than two; denied conversation correctly returns to inbox, late response does not render across route changes.');

@@ -1,3 +1,5 @@
+import {syncMentions,mentionMaps,attachMentions,mentionSuggestions} from './mentions.js';
+import {bellFor,bellNotify,bellRoute,bellExport} from './profile-bells.js';
 import {presenceOwn,presenceRoute,presenceStop,presenceCleanup} from './online-presence.js';
 import {letterRoute,letterCleanup,letterExport,letterEraseAll,letterReportTarget} from './open-when-letters.js';
 import {plansRoute,plansCleanup,plansExport,plansReportTarget} from './jourplans.js';
@@ -27,7 +29,7 @@ const first=(db,s,...a)=>db.prepare(s).bind(...a).first();
 const rows=async(db,s,...a)=>(await db.prepare(s).bind(...a).all()).results||[];
 const run=(db,s,...a)=>db.prepare(s).bind(...a).run();
 const gradientArray=raw=>typeof raw==='string'&&/^#[a-f0-9]{6},#[a-f0-9]{6}(,#[a-f0-9]{6})?$/.test(raw)?raw.split(','):[];
-const publicProfile=p=>p&&({id:p.id,handle:p.handle,display_name:p.display_name,bio:p.bio,color:p.color,created:p.created,has_avatar:!!p.avatar_key,discoverable:!!p.discoverable,gradient:gradientArray(p.profile_gradient),has_banner:!!p.banner_key,banner_alt:p.banner_alt||'',banner_gif:p.banner_gif||null,receipt_opt_in:receiptEnabled(p),onlinePresence:presenceOwn(p)});
+const publicProfile=p=>p&&({id:p.id,handle:p.handle,display_name:p.display_name,bio:p.bio,color:p.color,created:p.created,has_avatar:!!p.avatar_key,discoverable:!!p.discoverable,gradient:gradientArray(p.profile_gradient),has_banner:!!p.banner_key,banner_alt:p.banner_alt||'',banner_gif:p.banner_gif||null,receipt_opt_in:receiptEnabled(p),onlinePresence:presenceOwn(p),app_theme:p.app_theme||null});
 const safeText=(v,max)=>typeof v==='string'&&v.trim().length<=max?v.trim():null;
 const sharingReviewed=d=>d.privacyReviewed===true;
 const sharingError=()=>err('Check the privacy reminder before sharing. Do not include sensitive information or other people’s private details.');
@@ -96,11 +98,15 @@ async function validateCircleShare(db,id,circleId,recipients){
 async function discoverableTo(db,viewer,target){
  return !!await first(db,'SELECT 1 WHERE member_visible(?,?) AND EXISTS(SELECT 1 FROM profiles WHERE id=? AND discoverable AND age_confirmed=1 AND accepted_version=?)',viewer,target,target,TERMS_VERSION)&&await discoveryOpen(db);
 }
-async function profileFor(db,viewer,p){
- const {approved,requested}=await connectionState(db,viewer,p.id);
- const discovery=await discoverableTo(db,viewer,p.id);
+// The single-profile route checks access itself; list routes can supply the
+// identical SQL-derived flags in one bounded query instead of an N+1 loop.
+function profileWithVisibility(viewer,p,approved,requested,discovery){
  if(!approved)return {id:p.id,handle:p.handle,display_name:discovery?p.display_name:p.handle,bio:discovery?p.bio:'',color:discovery?p.color:'rose',has_avatar:discovery&&!!p.has_avatar,following:false,requested,private:true,discoverable:discovery,gradient:discovery?gradientArray(p.profile_gradient):[],has_banner:false,banner_alt:'',banner_gif:null};
  const {profile_gradient,...data}=p;return {...data,gradient:gradientArray(profile_gradient),following:viewer!==p.id,requested:false,private:false,discoverable:discovery};
+}
+async function profileFor(db,viewer,p){
+ const {approved,requested}=await connectionState(db,viewer,p.id);
+ return profileWithVisibility(viewer,p,approved,requested,await discoverableTo(db,viewer,p.id));
 }
 const REL_VERSION='2026-12-23-relationship-1';
 const relLabels={partner:['partner'],fiance:['fiance','fiancee'],spouse:['husband','wife','spouse']};
@@ -229,9 +235,12 @@ async function postRows(db,me,where='',args=[],offset=0,repostContext=null){
   const marks=clipIds.map(()=>'?').join(',');
   const mine=await rows(db,`SELECT post FROM reel_reposts WHERE actor=? AND post IN (${marks})`,me,...clipIds);
   const ownSet=new Set(mine.map(r=>r.post));
-  const attribution=repostContext?await rows(db,`SELECT DISTINCT ON (q.post) q.post,q.actor,u.handle,q.created FROM reel_reposts q JOIN profiles u ON u.id=q.actor WHERE q.post IN (${marks}) AND reel_repost_visible(?,q.actor,q.post) ${feedReposts?'':'AND q.actor=?'} ORDER BY q.post,q.created DESC,q.actor`,...clipIds,me,...(feedReposts?[]:[repostContext])):[];
-  for(const p of result)if(p.reel_seconds){p.reposted=ownSet.has(p.id);let by=attribution.find(r=>r.post===p.id);p.repostedBy=by?{id:by.actor,handle:by.handle,created:by.created}:null;}
+  const attribution=repostContext?await rows(db,`SELECT DISTINCT ON (q.post) q.post,q.actor,u.handle,q.created,q.note FROM reel_reposts q JOIN profiles u ON u.id=q.actor WHERE q.post IN (${marks}) AND reel_repost_visible(?,q.actor,q.post) ${feedReposts?'':'AND q.actor=?'} ORDER BY q.post,q.created DESC,q.actor`,...clipIds,me,...(feedReposts?[]:[repostContext])):[];
+  for(const p of result)if(p.reel_seconds){p.reposted=ownSet.has(p.id);let by=attribution.find(r=>r.post===p.id);p.repostedBy=by?{id:by.actor,handle:by.handle,created:by.created,note:by.note}:null;}
  }
+ attachMentions(result,await mentionMaps(db,me,'post',result.map(p=>p.id)));
+ const repostTags=await mentionMaps(db,me,'repost',result.filter(p=>p.repostedBy).map(p=>p.id));
+ for(const p of result)if(p.repostedBy)p.repostedBy.mentions=repostTags.filter(m=>m.ref===p.id&&m.actor===p.repostedBy.id).map(({id,handle})=>({id,handle}));
  return pollCards(db,me,result,'post');
 }
 // Pinning changes placement only; both profile approval and the original post
@@ -401,7 +410,8 @@ async function pruneExpired(env,full=false){
  await postEditsCleanup(env);
  await run(db,'DELETE FROM poll_votes WHERE poll IN (SELECT id FROM polls WHERE purge_at<=?)',now());
  await run(db,'DELETE FROM poll_report_evidence WHERE expires<=?',now());
- await groupCleanup(env);await letterCleanup(env);
+ await groupCleanup(env);
+ await run(db,"DELETE FROM notices WHERE kind IN ('subscribed-post','subscribed-story') AND created<=?",now()-30*DAY);await letterCleanup(env);await run(db,'DELETE FROM content_mentions WHERE NOT active AND created<=?',now()-30*DAY);
  await plansCleanup(env);
  await scrapbookCleanup(env);
  await run(db,'DELETE FROM reel_egress WHERE month_utc<?',new Date(now()).toISOString().slice(0,7));
@@ -509,6 +519,7 @@ export async function handler(request,env,identity=null){
  const admin=!!await first(db,'SELECT 1 AS yes FROM site_admin WHERE slot=1 AND auth_id=?',auth);
  if(path==='/api/me'&&method==='GET')return json({signedIn:true,profile:publicProfile(me),spotifyPilot:spotifyPilot(env,me),pushReady:pushReady(env),admin,registrationOpen:signupOpen(env)||admin,termsRequired:!accepted(me),termsVersion:TERMS_VERSION,suspension,privacyPaused:!!me?.privacy_paused_at,communityPaused:!!env.JOURSTORY_COMMUNITY_PAUSED&&!admin});
  if(method!=='GET'&&!isTrustedWrite(request,env))return err('That action must come from JourStory.',403);
+ if(path==='/api/preferences/theme'&&method==='POST'){if(!me)return err('No profile available.',404);const d=await body(request);if(d.profileId!==me.id)return err('Your account changed. Refresh JourStory and choose your theme again.',409);if(!['pink','white','dark','lavender','mint','peach','blue'].includes(d.theme))return err('Choose a valid app theme.');await run(db,'UPDATE profiles SET app_theme=? WHERE id=? AND auth_id=?',d.theme,me.id,auth);return json({theme:d.theme});}
  if(path==='/api/presence/stop'&&method==='POST'){if(me)await presenceStop(db,me.id);return json({ok:true});}
  if(path==='/api/presence/withdraw'&&method==='POST'){if(!me)return err('No profile available.',404);await run(db,'UPDATE profiles SET presence_enabled=false,presence_notice_seen=true WHERE id=?',me.id);await presenceStop(db,me.id);return json({enabled:false,noticed:true});}
  if(path==='/api/push/withdraw'&&method==='POST')return pushWithdraw(request,env,me);
@@ -553,7 +564,7 @@ export async function handler(request,env,identity=null){
   const profile={...publicProfile(me),accepted_version:me.accepted_version,accepted_at:me.accepted_at,age_confirmed:!!me.age_confirmed,privacy_paused_at:me.privacy_paused_at||null,avatar:me.avatar_key?'/media/export/avatar/'+id:null,banner:me.banner_key?'/media/export/banner/'+id:null,dm_enabled:!!me.dm_enabled};
   const posts=await rows(db,'SELECT p.id,p.body,p.alt,p.created,p.hidden,p.audience,p.gif_id,p.revision,p.edited_at,(p.image_key IS NOT NULL) AS has_image,(SELECT seconds FROM reels WHERE post=p.id) AS reel_seconds, (SELECT repost_allowed FROM reels WHERE post=p.id) AS reel_repost_allowed,ARRAY(SELECT m.recipient FROM post_audience_members m WHERE m.post=p.id ORDER BY m.recipient) AS selected_recipients FROM posts p WHERE p.author=?',id);
   const stories=await rows(db,'SELECT s.id,s.body,s.alt,s.created,s.expires,s.hidden,s.audience,s.highlighted,(s.image_key IS NOT NULL) AS has_image,ARRAY(SELECT m.recipient FROM story_audience_members m WHERE m.story=s.id ORDER BY m.recipient) AS selected_recipients FROM stories s WHERE s.author=? AND s.expires>?',id,now());
-  return json({exported:new Date().toISOString(),account:{email:identity.email,auth_id:identity.id,emailVerified:identity.emailConfirmed},profile,sharedScrapbooks:await scrapbookExport(db,id),customArtwork:await artOwnExport(db,id),jourPlans:await plansExport(env,id),groupChats:await groupExport(env,id),openWhenLetters:await letterExport(env,id),globalHypeVotes:await rows(db,'SELECT post,vote,revision,changed FROM global_hype_votes WHERE actor=?',id),reelCollections:await reelCollectionsExport(db,id),reelReposts:await rows(db,'SELECT post,revision,created FROM reel_reposts WHERE actor=?',id),profilePins:await rows(db,'SELECT post,created FROM profile_pins WHERE owner=? ORDER BY created DESC,slot DESC',id),storyLikes:await rows(db,'SELECT l.story,l.created FROM story_likes l JOIN stories s ON s.id=l.story WHERE l.actor=? AND s.expires>? AND story_visible(?,s.id)',id,now(),id),polls:await pollExport(db,id),statusBubble:await statusOwnExport(db,id),circles:await ownCircles(db,id,{includeUnavailable:true}),postEdits:await postEditExport(env,me),pushDevices:await pushExport(env,me),spotify:await spotifyExport(env,me),relationship:await ownRelationship(db,id),viewReceiptConsent:receiptEnabled(me)?{version:me.receipt_consent_version,at:me.receipt_consent_at}:null,viewedPosts:await rows(db,'SELECT post,viewed_at FROM post_view_receipts WHERE viewer=? AND viewed_at>?',id,now()-30*DAY),viewedStories:await rows(db,'SELECT r.story,r.viewed_at FROM story_view_receipts r JOIN stories s ON s.id=r.story WHERE r.viewer=? AND s.expires>?',id,now()),posts:posts.map(p=>({...p,media:!p.hidden?(p.reel_seconds?'/media/export/reel/'+p.id:p.has_image?'/media/export/post/'+p.id:null):null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,parent_id,reply_depth,body,gif_id,created,hidden,edit_state FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),commentReactions:await rows(db,'SELECT comment,emoji,created FROM comment_reactions WHERE actor=?',id),directMessages:await rows(db,'SELECT id,author,recipient,body,gif_id,created,expires,seen,revision,edited_at,is_reply,is_story_reply,reply_to,reply_revision FROM direct_messages WHERE (author=? OR recipient=?) AND expires>? AND (hidden=0 OR author=?)',id,id,now(),id),directMessagePins:await rows(db,'SELECT p.message,p.created FROM dm_private_pins p JOIN direct_messages m ON m.id=p.message WHERE p.actor=? AND m.expires>? AND m.hidden=0',id,now()),directMessageReactions:await rows(db,'SELECT r.message,r.emoji,r.created FROM dm_reactions r JOIN direct_messages m ON m.id=r.message WHERE r.actor=? AND m.expires>?',id,now()),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),followers:await rows(db,'SELECT actor,created FROM following WHERE target=?',id),followRequests:await rows(db,'SELECT actor,target,created FROM follow_requests WHERE actor=? OR target=?',id,id),connectionCode:await first(db,'SELECT created,expires FROM connection_codes WHERE target=? AND expires>?',id,now()),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,kind,name,email,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account and are restricted to your own media. Expired and hidden media are not available through these links; use the privacy contact if you need other retained information.'});
+  return json({exported:new Date().toISOString(),account:{email:identity.email,auth_id:identity.id,emailVerified:identity.emailConfirmed},profile,notificationPreferences:await bellExport(db,id),sharedScrapbooks:await scrapbookExport(db,id),customArtwork:await artOwnExport(db,id),jourPlans:await plansExport(env,id),groupChats:await groupExport(env,id),openWhenLetters:await letterExport(env,id),globalHypeVotes:await rows(db,'SELECT post,vote,revision,changed FROM global_hype_votes WHERE actor=?',id),reelCollections:await reelCollectionsExport(db,id),reelReposts:await rows(db,'SELECT post,revision,created,note FROM reel_reposts WHERE actor=?',id),mentions:await rows(db,'SELECT id,actor,target,handle,kind,ref,active,created FROM content_mentions WHERE (actor=? OR target=?) AND mention_visible(?,id) ORDER BY created',id,id,id),profilePins:await rows(db,'SELECT post,created FROM profile_pins WHERE owner=? ORDER BY created DESC,slot DESC',id),storyLikes:await rows(db,'SELECT l.story,l.created FROM story_likes l JOIN stories s ON s.id=l.story WHERE l.actor=? AND s.expires>? AND story_visible(?,s.id)',id,now(),id),polls:await pollExport(db,id),statusBubble:await statusOwnExport(db,id),circles:await ownCircles(db,id,{includeUnavailable:true}),postEdits:await postEditExport(env,me),pushDevices:await pushExport(env,me),spotify:await spotifyExport(env,me),relationship:await ownRelationship(db,id),viewReceiptConsent:receiptEnabled(me)?{version:me.receipt_consent_version,at:me.receipt_consent_at}:null,viewedPosts:await rows(db,'SELECT post,viewed_at FROM post_view_receipts WHERE viewer=? AND viewed_at>?',id,now()-30*DAY),viewedStories:await rows(db,'SELECT r.story,r.viewed_at FROM story_view_receipts r JOIN stories s ON s.id=r.story WHERE r.viewer=? AND s.expires>?',id,now()),posts:posts.map(p=>({...p,media:!p.hidden?(p.reel_seconds?'/media/export/reel/'+p.id:p.has_image?'/media/export/post/'+p.id:null):null})),stories:stories.map(p=>({...p,media:p.has_image&&!p.hidden?'/media/export/story/'+p.id:null})),comments:await rows(db,'SELECT id,post,parent_id,reply_depth,body,gif_id,created,hidden,edit_state FROM comments WHERE author=?',id),likes:await rows(db,'SELECT post,created FROM likes WHERE actor=?',id),commentReactions:await rows(db,'SELECT comment,emoji,created FROM comment_reactions WHERE actor=?',id),directMessages:await rows(db,'SELECT id,author,recipient,body,gif_id,created,expires,seen,revision,edited_at,is_reply,is_story_reply,reply_to,reply_revision FROM direct_messages WHERE (author=? OR recipient=?) AND expires>? AND (hidden=0 OR author=?)',id,id,now(),id),directMessagePins:await rows(db,'SELECT p.message,p.created FROM dm_private_pins p JOIN direct_messages m ON m.id=p.message WHERE p.actor=? AND m.expires>? AND m.hidden=0',id,now()),directMessageReactions:await rows(db,'SELECT r.message,r.emoji,r.created FROM dm_reactions r JOIN direct_messages m ON m.id=r.message WHERE r.actor=? AND m.expires>?',id,now()),bookmarks:await rows(db,'SELECT post,created FROM bookmarks WHERE actor=?',id),following:await rows(db,'SELECT target,created FROM following WHERE actor=?',id),followers:await rows(db,'SELECT actor,created FROM following WHERE target=?',id),followRequests:await rows(db,'SELECT actor,target,created FROM follow_requests WHERE actor=? OR target=?',id,id),connectionCode:await first(db,'SELECT created,expires FROM connection_codes WHERE target=? AND expires>?',id,now()),blocks:await rows(db,'SELECT target FROM blocks WHERE actor=?',id),reports:await rows(db,'SELECT id,target_type,target_id,reason,status,created FROM reports WHERE reporter=?',id),legal_notices:await rows(db,'SELECT id,kind,name,email,location,explanation,status,resolution,created,reviewed FROM legal_notices WHERE reporter=?',id),moderation:await rows(db,'SELECT * FROM moderation_actions WHERE recipient=?',id),note:'Media links require your signed-in account and are restricted to your own media. Expired and hidden media are not available through these links; use the privacy contact if you need other retained information.'});
  }
  if(path.startsWith('/media/export/scrapbook/')&&method==='GET')return scrapbookMedia(request,env,me,admin,{exporting:true});
  if(path.startsWith('/media/export/art/')&&method==='GET'){
@@ -595,6 +606,7 @@ export async function handler(request,env,identity=null){
   return json({status:await statusFor(db,env,id,target)});
  }
  if(path==='/api/edit-reviews'||path.startsWith('/api/edit-reviews/'))return postEditReviewsRoute(request,env,me);
+ if(path==='/api/notification-preferences'||path.startsWith('/api/profile-bell/'))return bellRoute(request,env,me,body);
  if(path.startsWith('/api/push/'))return pushRoute(request,env,me,TERMS_VERSION);
  if(path.startsWith('/api/spotify/'))return spotifyRoute(request,env,me,TERMS_VERSION);
  if(path==='/api/view-receipts'&&method==='GET')return json({enabled:receiptEnabled(me),version:RECEIPT_VERSION});
@@ -697,7 +709,7 @@ export async function handler(request,env,identity=null){
   if(await limited(db,id,'story',4))return err('You can share up to four stories per hour.',429);
   const storyId=uid(),created=now();let key=null;
   if(d.photo){if(!env.BUCKET)return err('Photo storage is not ready.',503);let img;try{img=imageBytes(d.photo)}catch(e){return err(e.message)}key='stories/'+storyId;await env.BUCKET.put(key,img.bytes,{httpMetadata:{contentType:img.mime}})}
-  try{await run(db,'INSERT INTO stories(id,author,body,image_key,alt,created,expires,audience) VALUES(?,?,?,?,?,?,?,?)',storyId,id,text,key,alt,created,created+DAY,audience);for(const recipient of recipients)await run(db,'INSERT INTO story_audience_members(story,recipient) VALUES(?,?)',storyId,recipient);await createPoll(db,'story',storyId,id,poll,created)}catch(e){if(key)await run(db,'INSERT OR IGNORE INTO media_cleanup_queue(object_key,queued) VALUES(?,?)',key,now());throw e}
+  try{await run(db,'INSERT INTO stories(id,author,body,image_key,alt,created,expires,audience) VALUES(?,?,?,?,?,?,?,?)',storyId,id,text,key,alt,created,created+DAY,audience);for(const recipient of recipients)await run(db,'INSERT INTO story_audience_members(story,recipient) VALUES(?,?)',storyId,recipient);await createPoll(db,'story',storyId,id,poll,created);await bellNotify(db,env,id,'subscribed-story',storyId)}catch(e){if(key)await run(db,'INSERT OR IGNORE INTO media_cleanup_queue(object_key,queued) VALUES(?,?)',key,now());throw e}
   return json({id:storyId},201);
  }
  const storyAction=path.match(/^\/api\/story\/([a-f0-9-]{36})\/(like|likes|reply|highlight)$/);
@@ -858,11 +870,12 @@ export async function handler(request,env,identity=null){
   // Serialize all video quota changes; the storage adapter also checks physical object bytes.
   await first(db,'SELECT pg_advisory_xact_lock(4921290004)');
   const totals=await first(db,'SELECT count(*) AS total,count(*) FILTER(WHERE p.author=?) AS own,COALESCE(sum(r.bytes),0) AS bytes FROM reels r JOIN posts p ON p.id=r.post',id);
-  if(Number(totals.total)>=reelLimits.globalCount||Number(totals.own)>=reelLimits.memberCount)return err('Clip limit reached. Delete an unused clip before sharing another.',429);
+  if(Number(totals.own)>=reelLimits.memberCount)return err('Your '+reelLimits.memberCount+'-clip limit is reached. Delete one of your clips before sharing another.',429);
+  if(Number(totals.total)>=reelLimits.globalCount)return err('The shared beta limit of '+reelLimits.globalCount+' clips is reached. A slot must become available before sharing another.',429);
   if(Number(totals.bytes)+clip.bytes.length>reelLimits.storageBytes)return err('Private clip storage is full; remove unused clips and wait for cleanup.',507);
   const postId=uid(),key='reels/'+postId;
   await env.BUCKET.put(key,clip.bytes,{httpMetadata:{contentType:'video/mp4'}});
-  try{await run(db,'INSERT INTO posts(id,author,body,alt,created,audience) VALUES(?,?,?,?,?,?)',postId,id,text,alt,now(),'followers');await run(db,'INSERT INTO reels(post,object_key,bytes,seconds,repost_allowed) VALUES(?,?,?,?,?)',postId,key,clip.bytes.length,clip.seconds,d.repostAllowed===true)}catch(error){try{await env.BUCKET.delete(key)}catch{}throw error}
+  try{await run(db,'INSERT INTO posts(id,author,body,alt,created,audience) VALUES(?,?,?,?,?,?)',postId,id,text,alt,now(),'followers');await run(db,'INSERT INTO reels(post,object_key,bytes,seconds,repost_allowed) VALUES(?,?,?,?,?)',postId,key,clip.bytes.length,clip.seconds,d.repostAllowed===true);await syncMentions(db,id,'post',postId,text,postId);await bellNotify(db,env,id,'subscribed-post',postId)}catch(error){try{await env.BUCKET.delete(key)}catch{}throw error}
   return json({id:postId},201);
  }
  const repostRoute=path.match(/^\/api\/reels\/([a-f0-9-]{36})\/(repost|repost-permission)$/);
@@ -883,7 +896,10 @@ export async function handler(request,env,identity=null){
   }
   if(reel.author===id||!reel.repost_allowed||d.reviewed!==true||!postRevisionMatches(reel,d.revision)||!await first(db,'SELECT 1 WHERE post_visible(?,?)',id,pid))return err('This clip cannot be reposted. Refresh and check its permission.',409);
   if(await limited(db,id,'reel-repost',20))return err('Please slow down and try again later.',429);
-  await run(db,'INSERT INTO reel_reposts(post,actor,revision,created) VALUES(?,?,?,?) ON CONFLICT DO NOTHING',pid,id,reel.revision,now());
+  const note=typeof d.note==='string'?d.note.trim():'';
+  if(note.length>250||note&&!/^@[a-z0-9_]{3,24}(?:\s+@[a-z0-9_]{3,24}){0,4}$/i.test(note))return err('Choose up to five @handles separated by spaces.');
+  const inserted=await run(db,'INSERT INTO reel_reposts(post,actor,revision,created,note) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING',pid,id,reel.revision,now(),note);
+  if(inserted.meta?.changes)await syncMentions(db,id,'repost',pid,note,pid);
   return json({reposted:true});
  }
  if(path==='/api/art'&&method==='GET'){
@@ -979,13 +995,21 @@ export async function handler(request,env,identity=null){
   return json({posts:mode==='global'?(env.JOURSTORY_COMMUNITY_PAUSED?[]:await globalHypeRows(db,id,posts)):posts});
  }
  if(path==='/api/explore'&&method==='GET'){
-  const q=(url.searchParams.get('q')||'').trim().slice(0,80).replace(/^@/,'');const pattern='%'+q.replace(/[%_]/g,' ')+'%';
+  const sidebar=url.searchParams.get('sidebar')==='1';
+  const q=sidebar?'':(url.searchParams.get('q')||'').trim().slice(0,80).replace(/^@/,'');const pattern='%'+q.replace(/[%_]/g,' ')+'%';
   if(await limited(db,id,'search',90))return err('Please slow down your searches.',429);
-  // Only explicitly listed profiles are browsable by all signed-in invited members.
-  const list=await rows(db,`SELECT u.id,u.handle,u.display_name,u.bio,u.color,u.profile_gradient,(u.avatar_key IS NOT NULL) AS has_avatar FROM profiles u
+  // Same visibility and pending-follow checks as the profile route, but
+  // batch them in SQL. The desktop sidebar only needs four people; it never
+  // requests post results, or the full Discover roster.
+  const discover=await discoveryOpen(db);
+  const list=await rows(db,`SELECT u.id,u.handle,u.display_name,u.bio,u.color,u.profile_gradient,(u.avatar_key IS NOT NULL) AS has_avatar,
+   approved_viewer(?,u.id) AS approved,
+   EXISTS(SELECT 1 FROM follow_requests f WHERE f.actor=? AND f.target=u.id AND f.created>?) AS requested,
+   (? AND u.discoverable AND u.age_confirmed=1 AND u.accepted_version=?) AS discovery
+  FROM profiles u
   WHERE u.id<>? AND member_visible(?,u.id) AND ((approved_viewer(?,u.id) AND (u.handle ILIKE ? OR u.display_name ILIKE ? OR u.bio ILIKE ?)) OR (? AND u.discoverable AND u.age_confirmed=1 AND u.accepted_version=? AND (u.handle ILIKE ? OR u.display_name ILIKE ? OR u.bio ILIKE ?)) OR u.handle=lower(?))
-  ORDER BY u.handle LIMIT 100`,id,id,id,pattern,pattern,pattern,await discoveryOpen(db),TERMS_VERSION,pattern,pattern,pattern,q);
-  const people=await Promise.all(list.map(u=>profileFor(db,id,u)));
+  ORDER BY u.handle LIMIT ?`,id,id,now()-30*DAY,discover,TERMS_VERSION,id,id,id,pattern,pattern,pattern,discover,TERMS_VERSION,pattern,pattern,pattern,q,sidebar?4:100);
+  const people=list.map(({approved,requested,discovery,...p})=>profileWithVisibility(id,p,!!approved,!!requested,!!discovery));
   return json({people,posts:q?await postRows(db,id,'AND p.body ILIKE ?',[pattern]):[]});
  }
  if(path==='/api/profile-pins'&&method==='GET'){
@@ -1016,7 +1040,7 @@ export async function handler(request,env,identity=null){
   const profile=await first(db,'SELECT id,handle,display_name,bio,color,created,profile_gradient,(banner_key IS NOT NULL) AS has_banner,banner_alt,banner_gif,(avatar_key IS NOT NULL) AS has_avatar,(SELECT count(*) FROM following f WHERE f.target=u.id AND member_visible(u.id,f.actor)) AS followers,(SELECT count(*) FROM following f WHERE f.actor=u.id AND member_visible(u.id,f.target)) AS following_count FROM profiles u WHERE id=?',target);
   if(!profile)return err('Profile not found.',404);
   const safe=await profileFor(db,id,profile);
-  return json({profile:safe,statusBubble:await statusFor(db,env,id,target),relationship:await relationshipFor(db,env,id,target),posts:await profilePostRows(db,id,target)});
+  return json({profile:safe,bell:await bellFor(db,env,id,target),statusBubble:await statusFor(db,env,id,target),relationship:await relationshipFor(db,env,id,target),posts:await profilePostRows(db,id,target)});
  }
  if(path==='/api/relationships'&&method==='GET'){
   const available=await relationshipGate(db,env),own=await ownRelationship(db,id);
@@ -1113,7 +1137,7 @@ export async function handler(request,env,identity=null){
   if(await limited(db,id,'post',6))return err('You have posted quite a lot this hour. Take a moment and try again later.',429);
   const postId=uid(),created=now();let key=null;
   if(d.photo){if(!env.BUCKET)return err('Photo storage is not ready.',503);let img;try{img=imageBytes(d.photo)}catch(e){return err(e.message)}key='posts/'+postId;await env.BUCKET.put(key,img.bytes,{httpMetadata:{contentType:img.mime}})}
-  try{await run(db,'INSERT INTO posts(id,author,body,image_key,alt,created,audience,gif_id) VALUES(?,?,?,?,?,?,?,?)',postId,id,text,key,alt,created,audience,d.gifId||null);for(const recipient of recipients)await run(db,'INSERT INTO post_audience_members(post,recipient) VALUES(?,?)',postId,recipient);await createPoll(db,'post',postId,id,poll,created)}catch(e){if(key)await run(db,'INSERT OR IGNORE INTO media_cleanup_queue(object_key,queued) VALUES(?,?)',key,now());throw e}
+  try{await run(db,'INSERT INTO posts(id,author,body,image_key,alt,created,audience,gif_id) VALUES(?,?,?,?,?,?,?,?)',postId,id,text,key,alt,created,audience,d.gifId||null);for(const recipient of recipients)await run(db,'INSERT INTO post_audience_members(post,recipient) VALUES(?,?)',postId,recipient);await createPoll(db,'post',postId,id,poll,created);await syncMentions(db,id,'post',postId,text,postId);await bellNotify(db,env,id,'subscribed-post',postId)}catch(e){if(key)await run(db,'INSERT OR IGNORE INTO media_cleanup_queue(object_key,queued) VALUES(?,?)',key,now());throw e}
   return json({id:postId},201);
  }
  const hype=path.match(/^\/api\/global-hype\/([a-f0-9-]{36})$/);
@@ -1142,7 +1166,7 @@ export async function handler(request,env,identity=null){
   const post=method==='DELETE'&&!act?(await first(db,'SELECT * FROM posts WHERE id=? AND author=?',postId,id)||await canSee(db,id,postId)):await canSee(db,id,postId);if(!post)return err('That story is unavailable.',404);
   if(act==='edit'&&method==='POST'){const d=await body(request);if(post.author!==id)return err('Only the author can edit a post.',403);if(await first(db,'SELECT 1 FROM polls WHERE post=? AND has_voted',postId))return err('Poll posts cannot be edited once someone has voted. Share a new post instead.',409);if(await limited(db,id,'post-edit',12))return err('Please slow down your edits.',429);return updatePostText(env,post,me,d);}
 
-  if(!act&&method==='GET')return json({post:(await postRows(db,id,'AND p.id=?',[postId]))[0]});
+  if(!act&&method==='GET'){const sharer=url.searchParams.get('repostBy');if(sharer&&(!validId(sharer)||!await first(db,'SELECT 1 WHERE reel_repost_visible(?,?,?)',id,sharer,postId)))return err('Repost unavailable.',404);return json({post:(await postRows(db,id,'AND p.id=?',[postId],0,sharer||null))[0]});}
   if(!act&&method==='DELETE'){if(post.author!==id)return err('You can delete only your own stories.',403);await run(db,'DELETE FROM posts WHERE id=? AND author=?',postId,id);return json({ok:true})}
   if((act==='like'||act==='save')&&method==='POST'){
    const d=await body(request);if(typeof d.active!=='boolean')return err('Invalid action.');if(!postRevisionMatches(post,d.revision))return err('This post was edited. Refresh and review it first.',409);if(await pendingPostReview(db,postId,id,act==='like'?'like':'save'))return err('Review your earlier interaction under Activity → Post edit approvals.',409);if(d.active&&await limited(db,id,'reaction',40))return err('Please slow down your interactions.',429);
@@ -1150,7 +1174,7 @@ export async function handler(request,env,identity=null){
    else {if(d.active)await run(db,'INSERT OR IGNORE INTO bookmarks(actor,post,created) VALUES(?,?,?)',id,postId,now());else await run(db,'DELETE FROM bookmarks WHERE actor=? AND post=?',id,postId)}
    return json({ok:true});
   }
-  if(act==='comments'&&method==='GET'){const comments=await rows(db,`SELECT c.id,c.parent_id,c.reply_depth,c.body,c.gif_id,c.author,c.created,u.handle,CASE WHEN approved_viewer(?,u.id) THEN u.display_name ELSE u.handle END AS display_name,CASE WHEN approved_viewer(?,u.id) THEN u.color ELSE 'rose' END AS color,(approved_viewer(?,u.id) AND u.avatar_key IS NOT NULL) AS has_avatar FROM comments c JOIN profiles u ON c.author=u.id WHERE c.post=? AND c.hidden=0 AND comment_thread_visible(?,c.id,?) ORDER BY c.created,c.reply_depth,c.id LIMIT 100`,id,id,id,postId,id,post.author);const reactions=await commentReactionRows(db,id,postId,post.author);const total=await first(db,'SELECT count(*) AS n FROM comments WHERE post=? AND hidden=0 AND comment_thread_visible(?,id,?)',postId,id,post.author);return json({revision:Number(post.revision||1),total:Number(total.n),comments:comments.map(c=>({...c,reactions:reactionList(reactions.filter(r=>r.comment===c.id))}))});}
+  if(act==='comments'&&method==='GET'){const comments=await rows(db,`SELECT c.id,c.parent_id,c.reply_depth,c.body,c.gif_id,c.author,c.created,u.handle,CASE WHEN approved_viewer(?,u.id) THEN u.display_name ELSE u.handle END AS display_name,CASE WHEN approved_viewer(?,u.id) THEN u.color ELSE 'rose' END AS color,(approved_viewer(?,u.id) AND u.avatar_key IS NOT NULL) AS has_avatar FROM comments c JOIN profiles u ON c.author=u.id WHERE c.post=? AND c.hidden=0 AND comment_thread_visible(?,c.id,?) ORDER BY c.created,c.reply_depth,c.id LIMIT 100`,id,id,id,postId,id,post.author);attachMentions(comments,await mentionMaps(db,id,'comment',comments.map(c=>c.id)));const reactions=await commentReactionRows(db,id,postId,post.author);const total=await first(db,'SELECT count(*) AS n FROM comments WHERE post=? AND hidden=0 AND comment_thread_visible(?,id,?)',postId,id,post.author);return json({revision:Number(post.revision||1),total:Number(total.n),comments:comments.map(c=>({...c,reactions:reactionList(reactions.filter(r=>r.comment===c.id))}))});}
   if(act==='comments'&&method==='POST'){
    const d=await body(request);if(!postRevisionMatches(post,d.revision))return err('This post was edited. Refresh and review it first.',409);if(!sharingReviewed(d))return sharingError();const text=safeText(d.text??'',550);if(!await validSharedGif(db,env,id,d.gifId)||text===null||(!text&&!d.gifId))return err('Write a comment of up to 550 characters or choose a library GIF.');
    if(await limited(db,id,'comment',15))return err('Too many comments this hour.',429);
@@ -1161,6 +1185,7 @@ export async function handler(request,env,identity=null){
     if(Number(parent.reply_depth)>=3)return err('This conversation has reached the nested reply limit. Reply to an earlier comment.');
    }
    const commentId=uid();await run(db,'INSERT INTO comments(id,post,author,body,created,parent_id,reply_depth,gif_id) VALUES(?,?,?,?,?,?,?,?)',commentId,postId,id,text,now(),parentId,parent?Number(parent.reply_depth)+1:0,d.gifId||null);
+   await syncMentions(db,id,'comment',commentId,text,postId,commentId);
    if(parent){if(await first(db,'SELECT 1 WHERE comment_thread_visible(?,?,?)',post.author,commentId,post.author))await notice(db,post.author,id,'reply',postId,commentId);
     if(parent.author!==post.author&&await first(db,'SELECT 1 WHERE post_visible(?,?) AND comment_thread_visible(?,?,?)',parent.author,postId,parent.author,commentId,post.author))await notice(db,parent.author,id,'reply',postId,commentId);
    }else await notice(db,post.author,id,'comment',postId);
@@ -1233,14 +1258,17 @@ export async function handler(request,env,identity=null){
   return json({ok:true});
  }
  if(path==='/api/blocks'&&method==='GET')return json({people:await rows(db,`SELECT u.id,CASE WHEN u.privacy_paused_at IS NULL THEN u.handle ELSE '' END AS handle,CASE WHEN u.privacy_paused_at IS NULL THEN u.handle ELSE 'Paused member' END AS display_name,'rose' AS color,false AS has_avatar FROM blocks b JOIN profiles u ON u.id=b.target WHERE b.actor=?`,id)});
- const activityNotices=()=>rows(db,`SELECT n.id,n.kind,n.post,n.story,n.comment_id,n.created,n.seen,u.id AS actor,
+ if(path==='/api/mentions'&&method==='GET')return mentionSuggestions(request,db,me);
+ const activityNotices=()=>rows(db,`SELECT n.id,n.kind,n.post,n.story,n.comment_id,n.created,n.seen,u.id AS actor,cm.group_message AS mention_message,(SELECT group_id FROM chat_group_messages WHERE id=cm.group_message) AS mention_group,
  CASE WHEN approved_viewer(?,u.id) THEN u.display_name ELSE u.handle END AS display_name,u.handle,
  CASE WHEN approved_viewer(?,u.id) THEN u.color ELSE 'rose' END AS color,(approved_viewer(?,u.id) AND u.avatar_key IS NOT NULL) AS has_avatar
- FROM notices n JOIN profiles u ON u.id=n.actor WHERE n.target=? AND member_visible(?,u.id)
+ FROM notices n JOIN profiles u ON u.id=n.actor LEFT JOIN content_mentions cm ON cm.id=n.mention_id WHERE n.target=? AND member_visible(?,u.id)
+ AND (n.mention_id IS NULL OR mention_visible(n.target,n.mention_id))
  AND (n.kind<>'story-like' OR story_like_notice_visible(n.target,n.actor,n.story))
+ AND (n.kind NOT IN ('subscribed-post','subscribed-story') OR bell_notice_visible(n.target,n.actor,n.kind,n.post,n.story))
  AND (n.kind<>'edit-review' OR EXISTS(SELECT 1 FROM post_edit_reviews er WHERE er.post=n.post AND er.actor=n.target AND er.expires>?))
- AND (n.post IS NULL OR EXISTS(SELECT 1 FROM posts p WHERE p.id=n.post AND p.hidden=0 AND post_visible(?,p.id) AND (n.kind='edit-review' OR post_comment_visible(?,u.id,p.id)) AND (n.comment_id IS NULL OR comment_thread_visible(?,n.comment_id,p.author))))
- ORDER BY n.created DESC LIMIT 80`,id,id,id,id,id,now(),id,id,id);
+ AND (n.mention_id IS NOT NULL OR n.post IS NULL OR EXISTS(SELECT 1 FROM posts p WHERE p.id=n.post AND p.hidden=0 AND post_visible(?,p.id) AND (n.kind='edit-review' OR post_comment_visible(?,u.id,p.id)) AND (n.comment_id IS NULL OR comment_thread_visible(?,n.comment_id,p.author))))
+ ORDER BY n.seen ASC,n.created DESC,n.id DESC LIMIT 80`,id,id,id,id,id,now(),id,id,id);
  if(path==='/api/activity'&&method==='GET')return json({notices:await activityNotices()});
  if(path==='/api/activity/read'&&method==='POST'){
   const d=await body(request);

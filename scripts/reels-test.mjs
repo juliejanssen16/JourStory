@@ -9,7 +9,7 @@ assert.ok(clip.seconds>0&&clip.seconds<2);
 assert.ok(!Buffer.from(clip.bytes).includes(Buffer.from('SYNTHETIC_TEST_METADATA')));
 for(const bad of ['data:video/mp4;base64,YQ==','data:video/webm;base64,'+b64,file.slice(0,-20), 'data:video/mp4;base64,'+'A'.repeat(17000000)])assert.throws(()=>reelBytes(bad));
 const mov=Buffer.from(b64,'base64'),i=mov.indexOf(Buffer.from('mvhd'))+4;assert.ok(i>4);const scale=mov.readUInt32BE(i+12);mov.writeUInt32BE(scale*61,i+16);assert.throws(()=>reelBytes('data:video/mp4;base64,'+mov.toString('base64')));
-assert.equal(reelLimits.maxSeconds,60);assert.equal(reelLimits.maxBytes,12*1024*1024);
+assert.equal(reelLimits.maxSeconds,60);assert.equal(reelLimits.maxBytes,12*1024*1024);assert.equal(reelLimits.memberCount,30);assert.equal(reelLimits.globalCount,30);assert.equal(reelLimits.storageBytes,240*1024*1024);assert.equal(reelLimits.monthlyBytes,1024**3);
 const longFile='data:video/mp4;base64,'+fs.readFileSync(new URL('./fixtures/reel-60s.mp4.base64',import.meta.url),'utf8').trim();
 const longClip=reelBytes(longFile);assert.equal(longClip.seconds,60);
 // Valid MP4 with padding simulates a maximum-size file without a large committed fixture.
@@ -73,5 +73,20 @@ await ok('/api/maintenance','owner','POST',{});
 assert.equal(env.objects.size,0);
 const perms=await env.pg.query("SELECT relname,relrowsecurity,has_table_privilege('anon',oid,'SELECT') AS anon_access,has_table_privilege('authenticated',oid,'SELECT') AS auth_access FROM pg_class WHERE relnamespace='jourstory'::regnamespace AND relname IN ('reels','reel_egress','reel_control')");
 assert.equal(perms.rows.length,3);assert.ok(perms.rows.every(x=>x.relrowsecurity&&!x.anon_access&&!x.auth_access));
+// Count thresholds: synthetic prior clip rows keep this regression small, while every tested boundary uses real authenticated uploads.
+await ok('/api/reels/owner','owner','POST',{enabled:true,reviewed:true,bounds:true,monitor:true});
+async function seedClips(count){
+ for(let i=0;i<count;i++){const id=crypto.randomUUID();await env.pg.query('INSERT INTO posts(id,author,body,alt,created,audience) VALUES($1,$2,$3,$4,$5,$6)',[id,a.id,'Synthetic prior reel','Pink',Date.now()-i,'followers']);await env.pg.query('INSERT INTO reels(post,object_key,bytes,seconds) VALUES($1,$2,$3,$4)',[id,'reels/'+id,1,1]);}
+}
+await env.pg.query("DELETE FROM interaction_limits WHERE actor=$1 AND kind='reel-upload'",[a.id]);
+await seedClips(5);
+const smallDraft={...draft,video:file};
+await ok('/api/reels','a','POST',smallDraft);
+assert.equal((await ok('/api/reels','a')).own.length,6);
+await seedClips(23);
+await ok('/api/reels','a','POST',smallDraft);
+const atLimit=await ok('/api/reels','a');assert.equal(atLimit.own.length,30);assert.equal(atLimit.limits.memberCount,30);assert.equal(atLimit.limits.globalCount,30);
+const personalLimit=await req('/api/reels','a','POST',smallDraft);assert.equal(personalLimit.status,429);assert.match((await personalLimit.json()).error,/Your 30-clip limit/);
+const betaLimit=await req('/api/reels','c','POST',smallDraft);assert.equal(betaLimit.status,429);assert.match((await betaLimit.json()).error,/shared beta limit of 30/);
 await env.pg.close();
 console.log('Verified real MP4 parsing and metadata clearing, enable gates, approved-follower-only media, dedicated feed, post interactions, report-only moderation, own export, monthly budget, block/revoke, pause, deletion/cleanup and RLS.');

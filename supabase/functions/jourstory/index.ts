@@ -1,7 +1,7 @@
 import postgres from "npm:postgres@3.4.8";
 import { createClient } from "npm:@supabase/supabase-js@2.121.0";
 import webpush from "npm:web-push@3.6.7";
-import { pushClaim, pushReady, pushSendOne } from "./push.js";
+import { pushClaim, pushReady, pushSendOne, pushPrepareForDelivery } from "./push.js";
 import { handler } from "./core.js";
 import { pgAdapter } from "./db-adapter.js";
 import { storageAdapter } from "./storage-adapter.js";
@@ -23,7 +23,14 @@ async function flushPush(testDevice:string|null=null){
    return pushClaim({...pushEnv,DB:pgAdapter(tx)},'2026-12-22-safety-5',testDevice);
   });
   return await Promise.all(claimed.map(async item=>{
-   const outcome=await pushSendOne(item,pushEnv,(...args:any[])=>webpush.generateRequestDetails(...args));
+   // Fetch the authorised snippet only after claiming, immediately before encryption.
+   // Legacy/generic items do not need a second transaction.
+   const prepared=item.previewEvent?await sql.begin(async(tx)=>{
+    await tx.unsafe("SET LOCAL search_path TO jourstory, public");
+    return pushPrepareForDelivery(item,{...pushEnv,DB:pgAdapter(tx)},'2026-12-22-safety-5');
+   }):item;
+   if(!prepared)return {ok:false,status:0,reason:'RevokedBeforeDelivery'};
+   const outcome=await pushSendOne(prepared,pushEnv,(...args:any[])=>webpush.generateRequestDetails(...args));
    try{
     if(outcome.status===404||outcome.status===410)await sql`DELETE FROM jourstory.push_devices WHERE id=${item.id} AND profile_id=${item.profileId}`;
     else if(outcome.status===429){const until=Date.now()+(outcome.retryAfter||3600)*1000;await sql`UPDATE jourstory.push_devices SET last_sent=GREATEST(last_sent,${until}) WHERE id=${item.id} AND profile_id=${item.profileId}`;}
