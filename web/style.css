@@ -230,20 +230,21 @@
 /* Short video tab – native play controls and a calm, scroll-snapping feed. */
 .reel-head-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .reel-intro{margin-bottom:14px}.reel-intro p{margin:0 0 6px}
-.reel-scroll{height:min(78vh,820px);height:min(78dvh,820px);overflow-y:auto;scroll-snap-type:y proximity;overscroll-behavior-y:contain;display:grid;gap:16px;padding:2px 6px 12px 2px;scroll-padding-block:3px}
-.reel-scroll .post{scroll-snap-align:start;min-height:min(65vh,680px);margin:0;display:flex;flex-direction:column;justify-content:center;gap:4px;}
-.reel-media{border:1px solid var(--edge);background:#f8edf3;border-radius:20px;overflow:hidden;padding:10px;text-align:center;margin:10px 0}
-.reel-placeholder{min-height:180px;display:grid;place-content:center;place-items:center;gap:10px;padding:18px;background:linear-gradient(150deg,#f9e3f0,#ede7f8);border-radius:14px;color:var(--ink)}
-.reel-placeholder[hidden]{display:none}
+.reel-scroll{height:calc(100vh - 95px);height:calc(100dvh - 95px);min-height:320px;max-height:1000px;overflow-y:auto;scroll-snap-type:y proximity;overscroll-behavior-y:contain;display:grid;grid-auto-rows:min-content;gap:14px;padding:2px 6px 12px 2px;scroll-padding-block:3px}
+.reel-scroll .post{scroll-snap-align:start;min-height:calc(100dvh - 110px);margin:0;display:flex;flex-direction:column;justify-content:center;gap:4px;min-width:0}
+.reel-media{border:1px solid var(--edge);background:#f8edf3;border-radius:20px;overflow:hidden;padding:0;text-align:center;margin:10px 0;width:100%;min-width:0;box-sizing:border-box}
+.reel-frame{--reel-ratio:.5625;--reel-height:min(75vh,740px);--reel-height:min(75dvh,740px);width:min(100%,calc(var(--reel-height) * var(--reel-ratio)));aspect-ratio:var(--reel-ratio);position:relative;margin:0 auto;background:#291d26;overflow:hidden;border-radius:18px;display:grid;place-items:center}
+.reel-scroll .reel-frame{--reel-height:calc(100vh - 142px);--reel-height:calc(100dvh - 142px);max-width:100%}
+.reel-placeholder{position:absolute;inset:0;display:grid;place-content:center;place-items:center;gap:10px;padding:18px;background:linear-gradient(150deg,#f9e3f0,#ede7f8);border-radius:14px;color:var(--ink)}
+.reel-placeholder[hidden],.reel-tap-play[hidden]{display:none}
 .reel-placeholder>span{font-size:2.5rem;color:var(--rose-dark)}
-.reel-scroll .reel-media{width:min(100%,380px,calc(64vh * .5625));width:min(100%,380px,calc(64dvh * .5625));align-self:center;box-sizing:border-box}
-.reel-scroll .reel-placeholder{min-height:0;aspect-ratio:9/16;width:100%;box-sizing:border-box}
-.reel-scroll .reel-media video{aspect-ratio:9/16;width:100%;height:auto;max-height:none;object-fit:contain}
-.reel-media video{display:block;width:100%;max-height:min(53vh,560px);margin:auto;background:#291d26;border-radius:14px;object-fit:contain}
-.reel-description{margin:8px 0 0;overflow-wrap:anywhere}
+.reel-frame video{display:block;width:100%;height:100%;min-width:0;min-height:0;margin:0;background:#291d26;border-radius:14px;object-fit:contain;position:absolute;inset:0}
+.reel-tap-play{position:absolute;z-index:2;top:50%;left:50%;transform:translate(-50%,-50%);white-space:nowrap;box-shadow:0 6px 25px #0006}
+.reel-description{margin:8px 10px 5px;overflow-wrap:anywhere}
+.reel-media .error-text{margin:6px 10px}
 .reel-paging{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:12px 0}
 .reel-own{margin-bottom:12px}.reel-own summary{font-weight:600;cursor:pointer}.reel-own small{color:var(--muted)}
-@media(max-width:650px){.reel-head-actions{justify-content:flex-end}.reel-scroll{height:min(65vh,630px);height:min(65dvh,630px)}.reel-scroll .post{min-height:min(59vh,570px);min-height:min(59dvh,570px)}.reel-scroll .reel-media{width:min(100%,calc(50vh * .5625));width:min(100%,calc(50dvh * .5625))}.reel-media video{max-height:50vh;max-height:50dvh}}
+@media(max-width:650px){.reel-head-actions{justify-content:flex-end}.reel-scroll{height:calc(100vh - 78px);height:calc(100dvh - 78px);padding:0;gap:10px}.reel-scroll .post{padding:10px;min-height:calc(100dvh - 88px)}.reel-scroll .reel-frame{--reel-height:calc(100vh - 125px);--reel-height:calc(100dvh - 125px)}.reel-media{border-radius:14px}}
 @media(prefers-reduced-motion:reduce){.reel-scroll{scroll-behavior:auto}}
 /* Private story interactions and temporary highlights */
 .story-social{padding:14px 0 4px;border-top:1px solid var(--line,#f1dce4)}
