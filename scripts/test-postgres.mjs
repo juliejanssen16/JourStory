@@ -383,6 +383,18 @@ await ok('/api/moderation/legal-notice/'+contact.reference,'u1','POST',{action:'
 await ok('/api/moderation/notice-dispatch','u1','POST',{id:contact.reference,kind:'receipt'});
 await ok('/api/moderation/notice-dispatch','u1','POST',{id:contact.reference,kind:'decision'});
 assert.equal((await ok('/api/legal/notice-status',null,'POST',{reference:contact.reference,email:contactRequest.email})).status,'actioned');
+
+// Combined bug/feedback button uses the existing private support request channel.
+for(const label of ['[BUG REPORT]','[FEEDBACK]']){
+ const report={kind:'support',email:'feedback@example.test',name:'',explanation:label+'\nArea: Home / posts\nDevice: Windows PC\n\nSynthetic fixture only',acknowledged:true};
+ const created=await ok('/api/legal/contact','u2','POST',report);assert.ok(created.reference);
+ const ownerInbox=(await ok('/api/moderation/legal-notices?kind=contact','u1')).notices;
+ const entry=ownerInbox.find(n=>n.id===created.reference);assert.equal(entry.kind,'support');assert.equal(entry.explanation,report.explanation);
+ assert.equal((await request('/api/moderation/legal-notices?kind=contact','u2')).status,404);
+ assert.equal((await ok('/api/legal/notice-status',null,'POST',{reference:created.reference,email:report.email})).status,'open');
+ assert.ok(!(await ok('/api/moderation/legal-notices','u1')).notices.some(n=>n.id===created.reference));
+}
+
 await ok('/api/avatar','u2','POST',{photo:null});assert.equal((await ok('/api/me','u2')).profile.has_avatar,false);
 assert.equal((await request('/media/avatar/'+b.profile.id,'u1')).status,404);
 // User erasure must hide content even when object storage is failing, and retain a retry record.

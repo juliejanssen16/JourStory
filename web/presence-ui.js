@@ -14,7 +14,7 @@ function presenceAvatarAttrs(u){
 }
 function presenceSettingRow(){
  const pref=presencePref();
- return '<div class="settings-item"><div><h3>Online status</h3><p>Show a green or grey dot to mutual approved followers only. Green means JourStory was active in the foreground recently. No last-seen time or history. Turn it off to hide your status.</p></div><button type="button" class="secondary" data-presence-action="'+(pref.enabled?'off':'on')+'" aria-pressed="'+String(!!pref.enabled)+'">'+(pref.enabled?'On · turn off':'Off · turn on')+'</button></div>';
+ return '<div class="settings-item"><div><h3>Online status</h3><p>Show a bright green dot (online) or a neutral grey dot with a dash (offline) to mutual approved followers only. Green means JourStory was active in the foreground recently. No last-seen time or history. Turn it off to hide your status.</p></div><button type="button" class="secondary" data-presence-action="'+(pref.enabled?'off':'on')+'" aria-pressed="'+String(!!pref.enabled)+'">'+(pref.enabled?'On · turn off':'Off · turn on')+'</button></div>';
 }
 function presenceNotice(){
  if(!presenceEligible()||presencePref().noticed||!presenceAvailableUI||document.querySelector('#presence-notice'))return;

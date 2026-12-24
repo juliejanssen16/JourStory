@@ -1,5 +1,8 @@
-.avatar[data-online-presence]::after{content:'';position:absolute;z-index:2;right:9%;bottom:9%;width:25%;height:25%;min-width:9px;min-height:9px;box-sizing:border-box;border:2px solid var(--card);border-radius:50%;background:#697583;pointer-events:none}
-.avatar[data-online-presence=online]::after{background:#23934e}
+/* Increase the coloured core, keep a neutral outline and give Offline a dash,
+   so status remains distinguishable even with muted colours or colour blindness. */
+.avatar[data-online-presence]::after{content:'';position:absolute;z-index:2;right:10%;bottom:10%;width:34%;height:34%;min-width:12px;min-height:12px;box-sizing:border-box;border:2px solid #fff;box-shadow:0 0 0 1px #333;border-radius:50%;pointer-events:none}
+.avatar[data-online-presence=offline]::after{background:linear-gradient(#fff,#fff) center/55% 2px no-repeat,#595959}
+.avatar[data-online-presence=online]::after{background:#10b94e}
 .presence-notice{margin-bottom:16px;border-color:var(--rose-dark)}
 .presence-notice h2{font-size:1.04rem;margin-bottom:8px}
 .presence-notice p{font-size:.87rem}
