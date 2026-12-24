@@ -75,6 +75,13 @@ try{
  assert.equal((await req('b','/api/moderation/teen-enrollment','POST',decision)).status,403);
  assert.equal((await req('a','/api/moderation/teen-enrollment','POST',{...decision,guardianConfirmed:false})).status,409);
  assert.equal((await req('a','/api/moderation/teen-enrollment','POST',{...decision,expiryConfirmed:false})).status,409);
+ const badDate=await req('a','/api/moderation/teen-enrollment','POST',{...decision,expiresDate:'2000-01-01'});assert.equal(badDate.status,409);assert.match(badDate.data.error,/renewal date within 30 days/);
+ await env.pg.query("UPDATE signup_control SET safety_checked_at=$1 WHERE slot=1",[Date.now()-86400001]);
+ const staleQueue=await req('a','/api/moderation/teen-enrollment');assert.equal(staleQueue.data.safetyCurrent,false);
+ const staleApproval=await req('a','/api/moderation/teen-enrollment','POST',decision);assert.equal(staleApproval.status,409);assert.match(staleApproval.data.error,/Daily safety check/);
+ assert.equal((await req(uuid2,'/api/me')).data.protectedActive,false);
+ await env.pg.query("UPDATE signup_control SET safety_checked_at=$1 WHERE slot=1",[Date.now()]);
+ const currentQueue=await req('a','/api/moderation/teen-enrollment');assert.equal(currentQueue.data.safetyCurrent,true);assert.match(currentQueue.data.reviewDateMin,/^\d{4}-\d{2}-\d{2}$/);
  assert.equal((await req('a','/api/moderation/teen-enrollment','POST',decision)).status,200);
  assert.equal((await req(uuid2,'/api/me')).data.protectedActive,true);
  await adultExtras();

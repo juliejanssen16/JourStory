@@ -107,7 +107,10 @@ export async function protectedManualReview(request,env,me,owner,{first,rows,run
   FROM protected_enrollments e JOIN auth.users u ON u.id::text=e.auth_id JOIN protected_invites i ON i.id=e.invite_id
   LEFT JOIN protected_members m ON m.auth_id=e.auth_id WHERE e.requested_at IS NOT NULL ORDER BY e.declared_at DESC LIMIT 100`);
   const control=await first(db,'SELECT allow_requests,allow_signup,allow_social FROM protected_enrollment_control WHERE slot=1');
-  return json({accounts:pending,control});
+  const gate=await first(db,"SELECT mode,community_paused,safety_checked_at FROM signup_control WHERE slot=1");
+  const safetyCurrent=!!(gate?.mode==='invite'&&!gate.community_paused&&gate.safety_checked_at>Date.now()-86400000);
+  const current=new Date(), reviewDateMin=new Date(current.getTime()+86400000).toISOString().slice(0,10),reviewDateMax=new Date(current.getTime()+30*86400000).toISOString().slice(0,10);
+  return json({accounts:pending,control,safetyCurrent,reviewDateMin,reviewDateMax});
  }
  if(request.method!=='POST')return err('Method unavailable.',405);
  const d=await body(request);
@@ -129,13 +132,23 @@ export async function protectedManualReview(request,env,me,owner,{first,rows,run
  if(!r)return err('Account unavailable.',404);
  if(d.action==='revoke'||d.action==='reject'){await run(db,'DELETE FROM protected_age_proofs WHERE auth_id=?',r.auth_id);await run(db,'UPDATE protected_members SET active=false WHERE auth_id=?',r.auth_id);const status=d.action==='reject'?'rejected':'revoked';await run(db,'UPDATE protected_enrollments SET review_decision=?,request_photo=NULL WHERE auth_id=?',status,r.auth_id);return json({status})}
  const c=await first(db,'SELECT allow_social FROM protected_enrollment_control WHERE slot=1');
+ const declaredAge=Number(r.declared_age);
  const newlyChecked=protectedManualExpiry(d.expiresDate);
- const expiration=newlyChecked&&d.expiryConfirmed===true?Date.parse(newlyChecked):r.reviewed_by&&r.expected_age===r.declared_age&&r.proof_expires?Date.parse(r.proof_expires):0;
- if(!c?.allow_social||!r.requested_at||!r.request_handle||!r.request_name||!r.email_confirmed_at||!Number.isFinite(expiration)||expiration<=Date.now()||d.confirmAge!==r.declared_age||d.inPersonConfirmed!==true||d.samePerson!==true||(r.declared_age===15&&d.guardianConfirmed!==true))return err('Confirm the same person, matching age, verified email, a review expiry within 30 days before their 18th birthday, and guardian authorization if 15.',409);
+ const expiryProvided=Object.hasOwn(d,'expiresDate')||Object.hasOwn(d,'expiryConfirmed');
+ const expiration=expiryProvided?(newlyChecked&&d.expiryConfirmed===true?Date.parse(newlyChecked):0):r.reviewed_by&&Number(r.expected_age)===declaredAge&&r.proof_expires?Date.parse(r.proof_expires):0;
+ if(!c?.allow_social)return err('Protected social access is paused. Review the protected account controls first.',409);
+ const liveGate=await first(db,"SELECT 1 FROM signup_control WHERE slot=1 AND mode='invite' AND NOT community_paused AND safety_checked_at>?",Date.now()-86400000);
+ if(!liveGate)return err('Complete Moderation → Daily safety check before approving a teen account.',409);
+ if(!r.requested_at||!r.request_handle||!r.request_name)return err('The account has not requested access yet.',409);
+ if(!r.email_confirmed_at)return err('The teen must verify their email before approval.',409);
+ if(![15,16,17].includes(declaredAge)||d.confirmAge!==declaredAge)return err('The confirmed age must match the declared age. Do not approve a mismatched account.',409);
+ if(d.inPersonConfirmed!==true||d.samePerson!==true)return err('Confirm the in-person age and account identity checks first.',409);
+ if(declaredAge===15&&d.guardianConfirmed!==true)return err('Confirm permission from their parent or legal guardian first.',409);
+ if(!Number.isFinite(expiration)||expiration<=Date.now()||expiration>Date.now()+30*86400000)return err('Choose a future review renewal date within 30 days, before the 18th birthday. This is not their date of birth.',409);
  if(Object.keys(d).some(k=>!['action','authId','confirmAge','inPersonConfirmed','samePerson','guardianConfirmed','expiresDate','expiryConfirmed'].includes(k)))return err('Invalid confirmation.');
  const statement='Owner confirms an in-person age and account-identity check. The declared age matches the known person; guardian authorization was confirmed when required. Not a government or biometric verification.';
  await run(db,`INSERT INTO protected_age_proofs(auth_id,age,guardian_confirmed,method,reviewer,confirmation_statement,expires) VALUES(?,?,?,'owner-confirmed-in-person',?,?,?::timestamptz)
- ON CONFLICT(auth_id) DO UPDATE SET age=excluded.age,guardian_confirmed=excluded.guardian_confirmed,reviewer=excluded.reviewer,confirmation_statement=excluded.confirmation_statement,checked_at=clock_timestamp(),expires=excluded.expires`,r.auth_id,r.declared_age,r.declared_age===15,me.id,statement,new Date(expiration).toISOString());
+ ON CONFLICT(auth_id) DO UPDATE SET age=excluded.age,guardian_confirmed=excluded.guardian_confirmed,reviewer=excluded.reviewer,confirmation_statement=excluded.confirmation_statement,checked_at=clock_timestamp(),expires=excluded.expires`,r.auth_id,declaredAge,declaredAge===15,me.id,statement,new Date(expiration).toISOString());
  const member=await first(db,"INSERT INTO protected_members(id,auth_id,handle,display_name) VALUES(?,?,?,?) ON CONFLICT(auth_id) DO UPDATE SET active=true RETURNING id",crypto.randomUUID(),r.auth_id,r.request_handle,r.request_name);
  if(r.request_photo)await run(db,"INSERT INTO protected_photos(member,revision,png,status) VALUES(?,?,?,'pending') ON CONFLICT(member) DO NOTHING",member.id,crypto.randomUUID(),r.request_photo);
  await run(db,"UPDATE protected_enrollments SET request_photo=NULL,review_decision='approved' WHERE auth_id=?",r.auth_id);
