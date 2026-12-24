@@ -1,5 +1,6 @@
 import {shelvesRoute,shelvesFor,shelvesExport,shelvesCaptureReport,shelvesCleanup} from './profile-shelves.js';
 import {protectedSafetyRoute} from './protected-safety.js';
+import {queueRenewalReminder} from './protected-renewal.js';
 import {protectedEnrollmentRoute,protectedInviteRoute,protectedManualReview} from './protected-enrollment.js';
 import {birthdayOwn,birthdayFor,birthdayWithdraw,birthdayRoute} from './birthdays.js';
 import {guestbookRoute,guestbookWithdraw,guestbookProfile,guestbookExport,guestbookCleanup,guestbookReportTarget,guestbookCaptureReport,guestbookModerate,guestbookRestore} from './guestbook.js';
@@ -512,7 +513,7 @@ async function fullMaintenance(env,source){
  const external=source==='supabase-cron';
  const lease=await run(db,'UPDATE retention_state SET lease_until=?,last_source=? WHERE slot=1 AND lease_until<=?'+(external?' AND (last_run IS NULL OR last_run<=?)':''),t+10*60*1000,source,t,...(external?[t-10*60*1000]:[]));
  if(!lease.meta?.changes)return {ok:true,busy:true,errors:0,pending:0};
- try{const r=await pruneExpired(env,true);return {...r,ok:r.errors===0}}
+ try{const r=await pruneExpired(env,true);if(pushReady(env))await queueRenewalReminder(env,TERMS_VERSION);return {...r,ok:r.errors===0}}
  catch{await run(db,'UPDATE retention_state SET last_run=?,errors=1 WHERE slot=1',now());return {ok:false,errors:1,pending:0}}
  finally{await run(db,'UPDATE retention_state SET lease_until=0 WHERE slot=1 AND lease_until=?',t+10*60*1000)}
 }
@@ -715,7 +716,7 @@ export async function handler(request,env,identity=null){
  }
  if(path==='/api/edit-reviews'||path.startsWith('/api/edit-reviews/'))return postEditReviewsRoute(request,env,me);
  if(path==='/api/notification-preferences'||path.startsWith('/api/profile-bell/'))return bellRoute(request,env,me,body);
- if(path.startsWith('/api/push/'))return pushRoute(request,env,me,TERMS_VERSION);
+ if(path.startsWith('/api/push/'))return pushRoute(request,env,me,TERMS_VERSION,verifiedOwner(identity,env,admin));
  if(path==='/api/youtube/live'&&method==='GET'){
   if(!await discoveryOpen(db))return json({items:[]});
   return json({items:await youtubeNow(db,id)});

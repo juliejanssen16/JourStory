@@ -1,0 +1,8 @@
+import assert from 'node:assert/strict';import fs from 'node:fs';import vm from 'node:vm';
+let html='',title='',shown=0;const state={admin:true,me:{id:'owner'}},dlg={open:false};const document={hidden:false,addEventListener(){}};
+const e=v=>String(v??'').replace(/[&<>"']/g,'');const ctx={state,dlg,document,window:{addEventListener(){}},Date,e,dialog:(t,b)=>{title=t;html=b;shown++}};
+vm.createContext(ctx);vm.runInContext(fs.readFileSync('web/protected-ui.js','utf8')+'\nthis.renewal=protectedRenewalPopup;',ctx);const due={due:1,overdue:0,earliest:new Date(Date.now()+3600000).toISOString()};
+ctx.renewal({due:0,overdue:0});assert.equal(shown,0);state.admin=false;ctx.renewal(due);assert.equal(shown,0);state.admin=true;document.hidden=true;ctx.renewal(due);assert.equal(shown,0);document.hidden=false;dlg.open=true;ctx.renewal(due);assert.equal(shown,0);dlg.open=false;ctx.renewal(due);assert.equal(shown,1);assert.equal(title,'Verification renewal reminder');assert.match(html,/Review renewals now/);assert.match(html,/does not extend access automatically/);ctx.renewal(due);assert.equal(shown,1);ctx.renewal({...due,overdue:1});assert.equal(shown,2);
+const push=fs.readFileSync('web/push-ui.js','utf8');assert.match(push,/d.ownerRenewal\?\[\.\.\.pushChoices,\['renewals'/);assert.match(push,/protectedRenewalPopup\(d.ownerRenewal\)/);
+const worker=fs.readFileSync('web/push-worker.js','utf8');assert.match(worker,/An owner verification renewal is due soon/);assert.match(worker,/jourstory-owner-renewal/);assert.match(worker,/\['messages','activity','connections','moderation'\]/);
+console.log('Owner-only modal, no interruption of open dialogs, session dedupe, device consent and dedicated notification route.');

@@ -101,11 +101,11 @@ export async function protectedManualReview(request,env,me,owner,{first,rows,run
  if(!owner)return err('Owner access required.',403);
  const db=env.DB;
  if(request.method==='GET'){
-  const pending=await rows(db,`SELECT e.auth_id,u.email,e.declared_age,e.declared_at,e.requested_at,e.request_handle,e.request_name,e.request_photo,e.alert_status,e.review_decision,i.expected_age,i.guardian_confirmed,i.proof_expires,
+  const pending=await rows(db,`SELECT e.auth_id,u.email,e.declared_age,e.declared_at,e.requested_at,e.request_handle,e.request_name,e.request_photo,e.alert_status,e.review_decision,i.expected_age,i.guardian_confirmed,i.proof_expires,v.expires AS current_proof_expires,
   (u.email_confirmed_at IS NOT NULL) AS email_confirmed,COALESCE(m.active,false) AS member_active,
   CASE WHEN m.id IS NULL THEN false ELSE protected_social_teen(m.id) END AS eligible
   FROM protected_enrollments e JOIN auth.users u ON u.id::text=e.auth_id JOIN protected_invites i ON i.id=e.invite_id
-  LEFT JOIN protected_members m ON m.auth_id=e.auth_id WHERE e.requested_at IS NOT NULL ORDER BY e.declared_at DESC LIMIT 100`);
+  LEFT JOIN protected_members m ON m.auth_id=e.auth_id LEFT JOIN protected_age_proofs v ON v.auth_id=e.auth_id WHERE e.requested_at IS NOT NULL ORDER BY e.declared_at DESC LIMIT 100`);
   const control=await first(db,'SELECT allow_requests,allow_signup,allow_social FROM protected_enrollment_control WHERE slot=1');
   const gate=await first(db,"SELECT mode,community_paused,safety_checked_at FROM signup_control WHERE slot=1");
   const safetyCurrent=!!(gate?.mode==='invite'&&!gate.community_paused&&gate.safety_checked_at>Date.now()-86400000);
@@ -126,7 +126,7 @@ export async function protectedManualReview(request,env,me,owner,{first,rows,run
  }
  if(typeof d.authId!=='string'||!['approve','revoke','reject'].includes(d.action))return err('Choose a protected account.');
  await first(db,'SELECT pg_advisory_xact_lock(794824)');
- const r=await first(db,`SELECT e.auth_id,e.declared_age,e.requested_at,e.request_handle,e.request_name,e.request_photo,u.email_confirmed_at,i.expected_age,i.guardian_confirmed,i.proof_expires,i.reviewed_by
+ const r=await first(db,`SELECT e.auth_id,e.declared_age,e.requested_at,e.request_handle,e.request_name,e.request_photo,u.email_confirmed_at,i.expected_age,i.guardian_confirmed,i.proof_expires,i.reviewed_by,e.review_decision
  FROM protected_enrollments e JOIN auth.users u ON u.id::text=e.auth_id JOIN protected_invites i ON i.id=e.invite_id
  WHERE e.auth_id=? FOR UPDATE OF e,i`,d.authId);
  if(!r)return err('Account unavailable.',404);
@@ -145,6 +145,7 @@ export async function protectedManualReview(request,env,me,owner,{first,rows,run
  if(d.inPersonConfirmed!==true||d.samePerson!==true)return err('Confirm the in-person age and account identity checks first.',409);
  if(declaredAge===15&&d.guardianConfirmed!==true)return err('Confirm permission from their parent or legal guardian first.',409);
  if(!Number.isFinite(expiration)||expiration<=Date.now()||expiration>Date.now()+30*86400000)return err('Choose a future review renewal date within 30 days, before the 18th birthday. This is not their date of birth.',409);
+ if(r.review_decision==='approved'){const old=await first(db,'SELECT expires FROM protected_age_proofs WHERE auth_id=?',r.auth_id);if(old&&expiration<=Date.parse(old.expires))return err('Choose a renewal date later than the current deadline.',409);}
  if(Object.keys(d).some(k=>!['action','authId','confirmAge','inPersonConfirmed','samePerson','guardianConfirmed','expiresDate','expiryConfirmed'].includes(k)))return err('Invalid confirmation.');
  const statement='Owner confirms an in-person age and account-identity check. The declared age matches the known person; guardian authorization was confirmed when required. Not a government or biometric verification.';
  await run(db,`INSERT INTO protected_age_proofs(auth_id,age,guardian_confirmed,method,reviewer,confirmation_statement,expires) VALUES(?,?,?,'owner-confirmed-in-person',?,?,?::timestamptz)

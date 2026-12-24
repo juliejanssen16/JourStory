@@ -131,7 +131,7 @@ async function pushRefresh(force=false){
  pushBusy=true;pushLast=Date.now();const member=state.me.id,generation=pushGeneration;
  try{const d=await api('/push/status');const current=()=>generation===pushGeneration&&state.me?.id===member&&pushActive();if(!current())return false;pushSnapshot=d;if(typeof dmStartLive==='function')void dmStartLive();if(Number(d.counts?.messages)>0&&typeof dmDeliverySchedule==='function')dmDeliverySchedule();let enabled=false,local=null;
   try{if(pushSupported()){const marker=pushReadMarker(),reg=await pushExistingReg(),sub=await reg?.pushManager.getSubscription();local=await pushReconcileDevice(d,sub,member,marker,current);enabled=!!local}}catch{}
-  if(!current())return false;pushLocalEnabled=enabled&&d.available;pushSetBadge(d.counts);pushPopupSnapshotUpdate(d.popups);if(d.available&&enabled)pushOfferPreview(local,member,generation);else pushHidePreviewOffer();return true}
+  if(!current())return false;pushLocalEnabled=enabled&&d.available;pushSetBadge(d.counts);pushPopupSnapshotUpdate(d.popups);if(d.ownerRenewal&&typeof protectedRenewalPopup==='function')protectedRenewalPopup(d.ownerRenewal);if(d.available&&enabled)pushOfferPreview(local,member,generation);else pushHidePreviewOffer();return true}
  catch{/* In-app pages continue functioning without push. */return false}
  finally{pushBusy=false;if(pushRefreshPending){pushRefreshPending=false;void pushRefresh(true)}}
 }
@@ -144,7 +144,7 @@ function startPushRefresh(){
  if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',ev=>{
   if(ev.data?.type==='jourstory-push-refresh')pushRefresh(true);
   if(ev.data?.type==='jourstory-push-test-result'&&typeof ev.data.displayed==='boolean')pushTestWorkerResult(ev.data.displayed);
-  if(ev.data?.type==='jourstory-push-open'&&['messages','activity','connections'].includes(ev.data.route)){if(pushActive()){go(ev.data.route);pushRefresh(true)}}
+  if(ev.data?.type==='jourstory-push-open'&&['messages','activity','connections','moderation'].includes(ev.data.route)){if(pushActive()&&(ev.data.route!=='moderation'||state.admin)){go(ev.data.route);if(ev.data.route==='moderation'&&typeof protectedAdultDialog==='function')void protectedAdultDialog('moderation');pushRefresh(true)}}
  });
 }
 async function pushExistingReg(){return pushSupported()?navigator.serviceWorker.getRegistration('/'):null}
@@ -213,7 +213,7 @@ async function pushDialog(){
  }
  const isIOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1;
  const installed=window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
- const choices=pushChoices.map(([key,label])=>'<label class="legal-check"><input type="checkbox" name="category" value="'+key+'" '+((local?local.categories.includes(key):key!=='subscriptions')?'checked':'')+'> '+label+'</label>').join('');
+ const choices=(d.ownerRenewal?[...pushChoices,['renewals','Owner verification renewal reminders']]:pushChoices).map(([key,label])=>'<label class="legal-check"><input type="checkbox" name="category" value="'+key+'" '+((local?local.categories.includes(key):key!=='subscriptions'&&key!=='renewals')?'checked':'')+'> '+label+'</label>').join('');
  const rows=d.devices.map((x,i)=>'<div class="settings-item"><div><strong>'+(local?.id===x.id?'This device':'Other device '+(i+1))+'</strong><p>'+(x.expires===null?'Enabled until disabled':'Previous consent expires '+e(new Date(x.expires).toLocaleDateString()))+'</p></div><button type="button" class="secondary" data-push-action="remove" data-id="'+e(x.id)+'" data-local="'+String(local?.id===x.id)+'">Disable</button></div>').join('');
  pushLocalEnabled=!!local&&d.available;pushSetBadge(d.counts);
  const blocked=!d.available||d.version!==pushPersistentVersion||!pushSupported()||!reg||(isIOS&&!installed)||Notification.permission==='denied';

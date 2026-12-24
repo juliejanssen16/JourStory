@@ -1,3 +1,4 @@
+import { renewalMarkClaimed } from "./protected-renewal.js";
 import { sendWaitlistAlert, sendTeenVerificationAlert } from "./access-waitlist.js";
 import postgres from "npm:postgres@3.4.8";
 import { createClient } from "npm:@supabase/supabase-js@2.121.0";
@@ -17,7 +18,7 @@ const sql = postgres(connection, { max: 1, prepare: false, idle_timeout: 20, con
   types: { bigint: { to: 20, from: [20], serialize: String, parse: Number } } });
 const waitlistAlertConfig={ready:cfg("JOURSTORY_WAITLIST_ALERT_READY")==="1",key:cfg("JOURSTORY_WAITLIST_BREVO_API_KEY"),sender:cfg("JOURSTORY_WAITLIST_SENDER")};
 const waitlistAlertConfigured=!!(waitlistAlertConfig.ready&&waitlistAlertConfig.key&&waitlistAlertConfig.sender==="no-reply@notify.jourstory.nl");
-const pushEnv = {PUSH_READY:cfg("JOURSTORY_PUSH_READY"),PUSH_PUBLIC_KEY:cfg("JOURSTORY_PUSH_PUBLIC_KEY"),PUSH_PRIVATE_KEY:cfg("JOURSTORY_PUSH_PRIVATE_KEY"),PUSH_STORAGE_KEY:cfg("JOURSTORY_PUSH_STORAGE_KEY")};
+const pushEnv = {OWNER_EMAIL:cfg("JOURSTORY_OWNER_EMAIL"),PUSH_READY:cfg("JOURSTORY_PUSH_READY"),PUSH_PUBLIC_KEY:cfg("JOURSTORY_PUSH_PUBLIC_KEY"),PUSH_PRIVATE_KEY:cfg("JOURSTORY_PUSH_PRIVATE_KEY"),PUSH_STORAGE_KEY:cfg("JOURSTORY_PUSH_STORAGE_KEY")};
 async function flushPush(testDevice:string|null=null){
  if(!pushReady(pushEnv))return [];
  try {
@@ -28,12 +29,13 @@ async function flushPush(testDevice:string|null=null){
   return await Promise.all(claimed.map(async item=>{
    // Fetch the authorised snippet only after claiming, immediately before encryption.
    // Legacy/generic items do not need a second transaction.
-   const prepared=(item.previewEvent||item.receiptEvent)?await sql.begin(async(tx)=>{
+   const prepared=(item.previewEvent||item.receiptEvent||item.renewalEvent)?await sql.begin(async(tx)=>{
     await tx.unsafe("SET LOCAL search_path TO jourstory, public");
     return pushPrepareForDelivery(item,{...pushEnv,DB:pgAdapter(tx)},'2026-12-22-safety-5');
    }):item;
    if(!prepared)return {ok:false,status:0,reason:'RevokedBeforeDelivery'};
    const outcome=await pushSendOne(prepared,pushEnv,(...args:any[])=>webpush.generateRequestDetails(...args));
+   if(prepared.renewalEvent&&outcome.ok)try{await sql.begin(async(tx)=>{await tx.unsafe("SET LOCAL search_path TO jourstory, public");await renewalMarkClaimed(pgAdapter(tx),prepared.renewalClaimedAt);});}catch{/* reminder stays pending for the next run */}
    try{
     if(outcome.status===404||outcome.status===410)await sql`DELETE FROM jourstory.push_devices WHERE id=${item.id} AND profile_id=${item.profileId}`;
     else if(outcome.status===429){const until=Date.now()+(outcome.retryAfter||3600)*1000;await sql`UPDATE jourstory.push_devices SET last_sent=GREATEST(last_sent,${until}) WHERE id=${item.id} AND profile_id=${item.profileId}`;}
