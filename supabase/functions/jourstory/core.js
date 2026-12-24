@@ -18,7 +18,7 @@ import {artBytes,artLimits,artMarker,artToken,artReady,artShareable,artVisible,a
 import {reelBytes,reelLimits} from './reels.js';
 import {groupChatRoute,groupCleanup,groupExport,groupEraseAll,groupReportTarget,groupInbox} from './group-chats.js';
 import {postRevisionMatches,lockPostEdit,pendingPostReview,postEditsCleanup,postEditExport,updatePostText,postEditReviewsRoute} from './post-edits.js';
-import {pushReady,pushRoute,pushWithdraw,pushCleanup,pushExport} from './push.js';
+import {pushReady,pushRoute,pushWithdraw,pushCleanup,pushExport,pushAcknowledgeDmReceipt} from './push.js';
 import {spotifyPilot,spotifyRoute,spotifyDisconnect,spotifyCleanup,spotifyExport} from './spotify.js';
 const headers={'cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'same-origin','x-robots-tag':'noindex, nofollow'};
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{...headers,'content-type':'application/json; charset=utf-8'}});
@@ -579,6 +579,7 @@ export async function handler(request,env,identity=null){
  }
  if(path==='/api/access-request'&&method==='POST'){if(!env.DB||!isTrustedWrite(request,env))return err('Use the JourStory access request page.',403);return waitlistRequest(request,env,identity,{body});}
  if(path==='/api/me'&&method==='GET'&&!auth){const state=await waitlistPublicState(env);return json({signedIn:false,profile:null,registrationOpen:signupOpen(env)&&!state.atCapacity,...state,termsRequired:true,termsVersion:TERMS_VERSION});}
+ if(path==='/api/push/dm-delivered'&&method==='POST'){if(!env.DB||!isTrustedWrite(request,env))return err('Use the JourStory device notification service.',403);const d=await body(request,2048);return pushAcknowledgeDmReceipt(env,d.receipt,TERMS_VERSION,{lockPair,signal:dmSignal});}
  if(!auth)return err('Please sign in first.',401);
  if(!identity?.emailConfirmed)return err('Verify your account email before using JourStory.',403);
  if(!env.DB)return err('The JourStory database is not ready.',503);
@@ -1526,6 +1527,17 @@ export async function handler(request,env,identity=null){
  if(path==='/api/letters'||path.startsWith('/api/letters/'))return letterRoute(request,env,me,TERMS_VERSION,{body});
  if(path==='/api/plans'||path.startsWith('/api/plans/'))return plansRoute(request,env,me,TERMS_VERSION,{body});
  if(path==='/api/groups'||path.startsWith('/api/groups/'))return groupChatRoute(request,env,me,TERMS_VERSION,{body,validGif:value=>validSharedGif(db,env,id,value)});
+ // A foreground signed-in client may receive unread message records without
+ // opening the conversation. Fetching alone never changes either receipt.
+ if(path==='/api/dm/delivery-inbox'&&method==='GET'){
+  if(!await dmGate(db,env)||!me.dm_enabled)return json({messages:[],more:false});
+  const pending=await rows(db,`SELECT m.id,m.author,m.body,m.gif_id,m.created,m.revision,m.has_voice,m.is_post_share,m.is_story_reply
+    FROM direct_messages m JOIN profiles p ON p.id=m.author JOIN profiles r ON r.id=m.recipient
+    WHERE m.recipient=? AND m.hidden=0 AND m.expires>? AND NOT m.delivered AND NOT m.seen
+      AND p.dm_enabled AND r.dm_enabled AND p.age_confirmed=1 AND p.accepted_version=?
+      AND approved_viewer(?,p.id) AND approved_viewer(p.id,?) ORDER BY m.created,m.id LIMIT 101`,id,now(),TERMS_VERSION,id,id);
+  return json({messages:pending.slice(0,100),more:pending.length>100});
+ }
  if(path==='/api/dm'&&method==='GET'){
   const available=await dmGate(db,env);
   const control=admin?await first(db,'SELECT enabled,reviewed_at FROM dm_control WHERE slot=1'):null;

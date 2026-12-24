@@ -25,7 +25,7 @@ try{
  assert.equal((await ok(c,'/api/me')).protectedActive,false);
  await denied(c,'/api/teen/profile');await denied('adult','/api/teen/profile');await denied('owner','/api/teen/feed');
  for(const path of ['/api/profile','/api/dm/'+adult.id,'/api/groups','/api/art/import','/api/voice/owner','/api/post/abc','/api/spotify/status','/api/push/test'])await denied(a,path,'POST',{...terms});
- for(const path of ['/api/feed','/api/explore','/api/messages','/api/dm/'+adult.id,'/api/groups','/api/notifications','/api/youtube/live','/media/avatar/'+adult.id])await denied(a,path);
+ for(const path of ['/api/feed','/api/explore','/api/messages','/api/dm/delivery-inbox','/api/dm/'+adult.id,'/api/groups','/api/notifications','/api/youtube/live','/media/avatar/'+adult.id])await denied(a,path);
  for(const path of ['/api/stories','/api/status-bubble','/api/post/00000000-0000-0000-0000-000000000001/comments','/api/preferences/sensitive-profile','/api/youtube/preference','/api/youtube/activity','/api/youtube/disconnect'])await denied(a,path,'POST',{text:'Fixture',sensitive:true,active:true,privacyReviewed:true});
  await ok(a,'/api/teen/profile','POST',{display_name:'Rose',bio:'I like books',avatar:'rose'});
  const code=(await ok(a,'/api/teen/connections','POST',{action:'generate'})).code;

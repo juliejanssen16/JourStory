@@ -1,11 +1,12 @@
 import vm from 'node:vm';
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
-const opts=[],messages=[],handlers={};let fail=false;
-const worker={addEventListener:(k,fn)=>handlers[k]=fn,registration:{showNotification:async(title,options)=>{opts.push(options);if(fail)throw Error('private OS details')}},navigator:{},clients:{matchAll:async()=>[{postMessage:m=>messages.push(m)}]}};
-vm.runInNewContext(fs.readFileSync('web/push-worker.js','utf8'),{self:worker,URL});
+const opts=[],messages=[],handlers={},acks=[];let fail=false,closed=false;
+const worker={addEventListener:(k,fn)=>handlers[k]=fn,registration:{showNotification:async(title,options)=>{opts.push(options);if(fail)throw Error('private OS details')}},navigator:{},clients:{matchAll:async()=>closed?[]:[{postMessage:m=>messages.push(m)}]}};
+vm.runInNewContext(fs.readFileSync('web/push-worker.js','utf8'),{self:worker,URL,fetch:async(url,params)=>{acks.push({url,params});return {ok:true}}});
 async function fire(data){let promise;handlers.push({data:{json:()=>data},waitUntil:p=>{promise=p}});await promise}
 await fire({route:'messages',badge:1});await fire({route:'messages',badge:2});assert.equal(opts[0].tag,opts[1].tag);assert.equal(opts[0].renotify,true);assert.equal(opts[1].renotify,true);
+const receipt='a'.repeat(16)+'.'+'b'.repeat(100);closed=true;await fire({route:'messages',deliveryReceipt:receipt});closed=false;assert.equal(acks.length,1,'actual worker receives notification with no open application window');assert.match(acks[0].url,/\/api\/push\/dm-delivered$/);assert.equal(acks[0].params.credentials,'omit');assert.deepEqual(JSON.parse(acks[0].params.body),{receipt});assert.doesNotMatch(JSON.stringify(opts),new RegExp(receipt));assert.doesNotMatch(JSON.stringify(messages),new RegExp(receipt));await fire({route:'messages',test:true,deliveryReceipt:receipt});assert.equal(acks.length,1,'test push never acknowledges a message');await fire({route:'messages',deliveryReceipt:'bad'});assert.equal(acks.length,1);
 await fire({route:'activity',badge:3});assert.equal(opts.at(-1).renotify,false);
 await fire({route:'activity',test:true});assert.equal(opts.at(-1).tag,'jourstory-device-test');assert.equal(opts.at(-1).renotify,true);assert.equal(messages.at(-1).type,'jourstory-push-test-result');assert.equal(messages.at(-1).displayed,true);
 fail=true;await fire({test:true});assert.equal(messages.at(-1).displayed,false);assert.doesNotMatch(JSON.stringify(messages),/private OS details/);

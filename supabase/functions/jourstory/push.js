@@ -1,5 +1,6 @@
 // Optional per-device Web Push. No names, message text, URLs to private objects,
-// tracking pixels or identifiers in the notification payload.
+// tracking pixels or plaintext identifiers in the notification payload. A direct message
+// may carry an opaque, short-lived, authenticated delivery capability.
 const PUSH_CATEGORIES=['messages','comments','reactions','connections','edits','subscriptions'];
 const PUSH_CONSENT_LEGACY='2026-12-23-device-1',PUSH_CONSENT='2026-12-23-device-2',PUSH_DAY=86400000,PUSH_TTL=30*PUSH_DAY;
 const pushFirst=(db,s,...p)=>db.prepare(s).bind(...p).first();
@@ -204,7 +205,8 @@ export async function pushClaim(env,terms,testDevice=null){
     // post-consent message reference may be used for a just-before-delivery preview.
     const messageEvent=['message','group-message'].includes(event.source),reactionEvent=kind==='reaction'&&device.interaction_preview_at!=null&&Number(device.interaction_preview_at)<Number(event.created);
     const previewEvent=device.message_previews&&device.preview_choice_at!=null&&Number(device.preview_choice_at)<Number(event.created)&&(messageEvent||reactionEvent)?{target:event.target,actor:event.actor,source:event.source,ref:event.ref,created:Number(event.created),category:event.category}:null;
-    out.push({id:device.id,profileId:device.profile_id,subscription,...(previewEvent?{previewEvent}:{}),payload:{v:1,route,badge:counts.total,...(event.source==='test'?{test:true}:{}),...(device.show_types&&kind?{kind}: {})}});
+    const receiptEvent=event.source==='message'?{target:event.target,actor:event.actor,source:event.source,ref:event.ref,created:Number(event.created),category:event.category}:null;
+    out.push({id:device.id,profileId:device.profile_id,subscription,...(previewEvent?{previewEvent}:{}),...(receiptEvent?{receiptEvent}:{}),payload:{v:1,route,badge:counts.total,...(event.source==='test'?{test:true}:{}),...(device.show_types&&kind?{kind}: {})}});
    }catch{/* Corrupt registration is never sent. */}
   }
  }
@@ -226,14 +228,19 @@ export function pushPreviewText(raw){
  const points=Array.from(text);return points.length>100?points.slice(0,99).join('')+'…':text;
 }
 export async function pushPrepareForDelivery(item,env,terms){
- const event=item.previewEvent;if(!event)return item;
+ const event=item.previewEvent||item.receiptEvent;if(!event)return item;
  const db=env.DB,t=Date.now();
  if(!await pushGate(db,env)||event.created<t-120000||!await pushEventVisible(db,event,terms,t))return null;
  const device=await pushFirst(db,"SELECT endpoint_hash,show_types,message_previews,preview_choice_at,interaction_preview_at FROM push_devices WHERE id=? AND profile_id=? AND (expires IS NULL OR expires>?) AND consent_at<=? AND consent_version IN (?,?) AND ?=ANY(categories)",item.id,item.profileId,t,event.created,PUSH_CONSENT_LEGACY,PUSH_CONSENT,event.category);
  if(!device||device.endpoint_hash!==await pushDigest(item.subscription.endpoint))return null;
- const {previewEvent,...safeItem}=item,payload={...item.payload};
+ const {previewEvent,receiptEvent,...safeItem}=item,payload={...item.payload};
+ // A notification can confirm ONLY the message version it represents. No raw
+ // IDs, endpoints or text are added; the encrypted capability is opaque to the worker.
+ if(receiptEvent&&await pushFirst(db,'SELECT 1 FROM direct_messages WHERE id=? AND author=? AND recipient=? AND created=? AND revision=1 AND edited_at IS NULL AND NOT delivered AND NOT seen AND hidden=0 AND expires>?',event.ref,event.actor,event.target,event.created,t)){
+  payload.deliveryReceipt=await pushEncrypt(env,'jourstory:dm-receipt:v1',{v:1,device:item.id,endpointHash:device.endpoint_hash,recipient:event.target,author:event.actor,message:event.ref,revision:1,created:event.created,expires:t+5*60000});
+ }
  if(!device.show_types)delete payload.kind;
- if(!device.message_previews||device.preview_choice_at==null||Number(device.preview_choice_at)>=event.created)return {...safeItem,payload};
+ if(!previewEvent||!device.message_previews||device.preview_choice_at==null||Number(device.preview_choice_at)>=event.created)return {...safeItem,payload};
  // Revalidated device is explicitly opted in before this message was sent; edited messages
  // get no text preview, and group membership/block/hidden/read boundaries must still hold.
  const isReaction=event.category==='reactions';
@@ -266,6 +273,25 @@ export async function pushPrepareForDelivery(item,env,terms){
   const mediaKind=pushMediaKind(m.gif_id);if(mediaKind)payload.mediaKind=mediaKind;
  }
  return {...safeItem,payload};
+}
+// Only a service-worker payload holder can acknowledge this exact receipt. The
+// capability is encrypted/authenticated with domain-separated AAD, expires quickly,
+// and cannot read messages, authorize an account, send a message or mark one Seen.
+export async function pushAcknowledgeDmReceipt(env,token,terms,{lockPair,signal}){
+ const invalid=()=>pushError('Invalid or expired delivery receipt.',400);
+ if(!pushReady(env)||typeof token!=='string'||token.length>1200||!(/^[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{40,1180}$/).test(token))return invalid();
+ let r;try{r=await pushDecrypt(env,'jourstory:dm-receipt:v1',token)}catch{return invalid()}
+ const t=Date.now();if(r?.v!==1||!pushId(r.device)||!pushId(r.recipient)||!pushId(r.author)||!pushId(r.message)||r.author===r.recipient||!(/^[a-f0-9]{64}$/).test(r.endpointHash)||r.revision!==1||!Number.isSafeInteger(r.created)||!Number.isSafeInteger(r.expires)||r.expires<=t||r.expires>t+5*60000||r.created>t)return invalid();
+ const db=env.DB;
+ await lockPair(db,r.recipient,r.author);
+ if(!await pushGate(db,env)||!await pushDmGate(db))return pushJson({ok:true});
+ const device=await pushFirst(db,`SELECT 1 FROM push_devices WHERE id=? AND profile_id=? AND endpoint_hash=? AND consent_at<=? AND consent_version IN (?,?) AND 'messages'=ANY(categories) AND (expires IS NULL OR expires>?) FOR UPDATE`,r.device,r.recipient,r.endpointHash,r.created,PUSH_CONSENT_LEGACY,PUSH_CONSENT,t);
+ if(!device)return pushJson({ok:true});
+ const marked=await pushRun(db,`UPDATE direct_messages m SET delivered=true FROM profiles p,profiles a
+  WHERE m.id=? AND m.author=? AND m.recipient=? AND m.created=? AND m.revision=? AND m.edited_at IS NULL AND NOT m.delivered AND m.hidden=0 AND m.expires>?
+   AND p.id=m.recipient AND a.id=m.author AND p.dm_enabled AND a.dm_enabled AND p.age_confirmed=1 AND a.age_confirmed=1 AND p.accepted_version=? AND a.accepted_version=? AND approved_viewer(p.id,a.id) AND approved_viewer(a.id,p.id)`,r.message,r.author,r.recipient,r.created,r.revision,t,terms,terms);
+ if(marked.meta?.changes)await signal(db,env,r.author);
+ return pushJson({ok:true});
 }
 // Transport response is deliberately limited to status and known error codes.
 export async function pushSendOne(item,env,generate,fetcher=fetch){

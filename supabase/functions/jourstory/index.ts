@@ -28,7 +28,7 @@ async function flushPush(testDevice:string|null=null){
   return await Promise.all(claimed.map(async item=>{
    // Fetch the authorised snippet only after claiming, immediately before encryption.
    // Legacy/generic items do not need a second transaction.
-   const prepared=item.previewEvent?await sql.begin(async(tx)=>{
+   const prepared=(item.previewEvent||item.receiptEvent)?await sql.begin(async(tx)=>{
     await tx.unsafe("SET LOCAL search_path TO jourstory, public");
     return pushPrepareForDelivery(item,{...pushEnv,DB:pgAdapter(tx)},'2026-12-22-safety-5');
    }):item;

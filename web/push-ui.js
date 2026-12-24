@@ -121,7 +121,7 @@ function pushSetBadge(counts){
   const p=total&&pushLocalEnabled?navigator.setAppBadge?.(total):navigator.clearAppBadge?.();if(p?.catch)p.catch(()=>{});
  }
 }
-function pushResetUI(){if(pushTestCurrent?.timer)clearTimeout(pushTestCurrent.timer);pushTestCurrent=null;pushRefreshPending=false;pushHidePreviewOffer();pushResetPopups();pushGeneration++;pushLocalEnabled=false;pushSnapshot=null;pushLast=0;pushSetBadge(null)}
+function pushResetUI(){if(pushTestCurrent?.timer)clearTimeout(pushTestCurrent.timer);pushTestCurrent=null;pushRefreshPending=false;pushHidePreviewOffer();pushResetPopups();pushGeneration++;pushLocalEnabled=false;pushSnapshot=null;pushLast=0;pushSetBadge(null);if(typeof dmStopLive==='function')dmStopLive()}
 function pushActive(){return state.me&&!state.termsRequired&&!state.privacyPaused&&!state.suspension&&!state.communityPaused}
 async function pushRefresh(force=false){
  if(!pushActive()){pushResetUI();return false}
@@ -129,14 +129,16 @@ async function pushRefresh(force=false){
  if(pushBusy){if(force)pushRefreshPending=true;return false;}
  if(!force&&Date.now()-pushLast<60000)return false;
  pushBusy=true;pushLast=Date.now();const member=state.me.id,generation=pushGeneration;
- try{const d=await api('/push/status');const current=()=>generation===pushGeneration&&state.me?.id===member&&pushActive();if(!current())return false;pushSnapshot=d;let enabled=false,local=null;
+ try{const d=await api('/push/status');const current=()=>generation===pushGeneration&&state.me?.id===member&&pushActive();if(!current())return false;pushSnapshot=d;if(typeof dmStartLive==='function')void dmStartLive();if(Number(d.counts?.messages)>0&&typeof dmDeliverySchedule==='function')dmDeliverySchedule();let enabled=false,local=null;
   try{if(pushSupported()){const marker=pushReadMarker(),reg=await pushExistingReg(),sub=await reg?.pushManager.getSubscription();local=await pushReconcileDevice(d,sub,member,marker,current);enabled=!!local}}catch{}
   if(!current())return false;pushLocalEnabled=enabled&&d.available;pushSetBadge(d.counts);pushPopupSnapshotUpdate(d.popups);if(d.available&&enabled)pushOfferPreview(local,member,generation);else pushHidePreviewOffer();return true}
  catch{/* In-app pages continue functioning without push. */return false}
  finally{pushBusy=false;if(pushRefreshPending){pushRefreshPending=false;void pushRefresh(true)}}
 }
+let pushWorkerUpdateRequested=false;
 function startPushRefresh(){
  if(pushTimer)return;
+ if(!pushWorkerUpdateRequested){pushWorkerUpdateRequested=true;void pushExistingReg().then(reg=>reg?.update?.()).catch(()=>{})}
  pushTimer=setInterval(()=>pushRefresh(),60000);
  document.addEventListener('visibilitychange',()=>{if(document.hidden){pushHidePopup();pushHidePreviewOffer()}else pushRefresh(true)});
  if('serviceWorker' in navigator)navigator.serviceWorker.addEventListener('message',ev=>{

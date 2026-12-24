@@ -20,3 +20,17 @@ const rows=[{created:+earlier},{created:+yesterday},{created:+midnight},{created
 const timeline=ctx.dmTimelineMarkup(rows,()=>'<article/>',today);assert.equal((timeline.match(/dm-day-divider/g)||[]).length,3);assert.equal((timeline.match(/>Today<\/span>/g)||[]).length,1);assert.match(timeline,/>Yesterday<\/span>/);
 const march=new Date(2026,2,30,1);assert.equal(ctx.dmDateLabel(new Date(2026,2,29,23,59),march),'Yesterday','calendar date comparison crosses DST correctly, not 24-hour duration');
 console.log('Verified actual payload ACK, hidden vs visible read, route/account guards, sender labels, delivery fingerprint, local day separators and midnight/DST.');
+
+// A foreground client on Home receives records without exposing/reading them.
+ctx.state.view='home';ctx.state.me.id='b';ctx.document.hidden=false;
+const syncCalls=[];let records=[{id:'m1',author:'a',body:'private text',revision:2},{id:'m2',author:'c',body:'private text',revision:1},{id:'own',author:'b',revision:1}];
+ctx.api=async(path,method,payload)=>{syncCalls.push([path,method,payload]);if(path==='/dm/delivery-inbox')return {messages:records,more:false};return {ok:true}};
+await ctx.dmDeliverySync();assert.equal(syncCalls[0][0],'/dm/delivery-inbox');assert.deepEqual(JSON.parse(JSON.stringify(syncCalls.slice(1))),[['/dm/a/delivered','POST',{messages:[{id:'m1',revision:2}]}],['/dm/c/delivered','POST',{messages:[{id:'m2',revision:1}]}]]);assert.ok(!syncCalls.some(x=>x[0].endsWith('/read')));
+ctx.document.hidden=true;await ctx.dmDeliverySync();assert.equal(syncCalls.length,3);ctx.document.hidden=false;
+ctx.state.protectedEnrollment=true;await ctx.dmDeliverySync();assert.equal(syncCalls.length,3);ctx.state.protectedEnrollment=false;
+ctx.state.privacyPaused=true;await ctx.dmDeliverySync();assert.equal(syncCalls.length,3);ctx.state.privacyPaused=false;
+let resolveInbox;ctx.api=async(path,method,payload)=>{syncCalls.push([path,method,payload]);return new Promise(r=>resolveInbox=r)};
+const late=ctx.dmDeliverySync();ctx.state.me.id='other';resolveInbox({messages:records});await late;assert.equal(syncCalls.length,4,'no ACK after account switch');ctx.state.me.id='b';
+let signal,onStatus,unsubscribed=false;ctx.JSAuth.subscribeDmSignal=async(fn,status)=>{signal=fn;onStatus=status;return ()=>{unsubscribed=true}};ctx.api=async(path,method,payload)=>{syncCalls.push([path,method,payload]);return {messages:[],more:false}};
+await ctx.dmStartLive();assert.equal(typeof signal,'function','foreground Home registers existing private signal');vm.runInContext('dmDeliveryLast=0',ctx);signal();await new Promise(r=>setImmediate(r));assert.equal(syncCalls.at(-1)[0],'/dm/delivery-inbox');ctx.dmStopLive();assert.equal(unsubscribed,true);
+console.log('Verified off-chat recipient ACK, no Seen updates, guarded sign-in/visibility, and foreground realtime delivery.');

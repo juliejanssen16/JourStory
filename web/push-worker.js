@@ -1,5 +1,5 @@
 /* A notification-only service worker: no fetch interception, offline caching,
-   background authentication, analytics, or access to private posts/messages. */
+   background account authentication, analytics, or access to private posts/messages. */
 self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()));
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
 const notificationTypes={'message':'New private message.','group-message':'New group message.','post':'New post from a profile you follow.','story':'New story from a profile you follow.','like':'New post like.','story-like':'New story like.','reaction':'New reaction.','comment':'New comment.','reply':'New reply.','follow-request':'New follow request.','follow-approved':'Follow request approved.','edit-review':'A post you interacted with was edited.'};
@@ -18,18 +18,25 @@ function privateMessagePreview(data){
  if(media)return '@'+data.preview.handle+(data.kind==='group-message'?' · Group: ':' ')+'sent '+media+(text?' · '+text:'.');
  return '@'+data.preview.handle+(data.kind==='group-message'?' · Group message: ':': ')+(text||'New message');
 }
+// Acknowledgement starts only inside an actual push event. No auth session,
+// notification text or token is persisted or provided to window clients.
+async function acknowledgeDmPush(data){
+ const token=data?.deliveryReceipt;if(data?.test===true||typeof token!=='string'||token.length>1200||!(/^[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{40,1180}$/).test(token))return;
+ try{await fetch('https://oljwatbakozqjhrjkjii.supabase.co/functions/v1/jourstory/api/push/dm-delivered',{method:'POST',mode:'cors',credentials:'omit',cache:'no-store',redirect:'error',headers:{'content-type':'application/json','x-jourstory':'1'},body:JSON.stringify({receipt:token}),...(typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function'?{signal:AbortSignal.timeout(6000)}:{})})}catch{/* No fabricated receipt; the next foreground message sync can acknowledge. */}
+}
 const safeRoute=v=>['messages','activity','connections'].includes(v)?v:'activity';
 self.addEventListener('push',event=>{
  event.waitUntil((async()=>{
   let data={};try{data=event.data?.json()||{}}catch{}
   const route=safeRoute(data.route),badge=Number.isInteger(data.badge)?Math.max(0,Math.min(999,data.badge)):0;
   // Even malformed payloads can never expose arbitrary text or navigate off-site.
-  const test=data.test===true;let displayed=false;
+  const test=data.test===true;let displayed=false;const delivery=acknowledgeDmPush(data);
   try{await self.registration.showNotification('JourStory',{
    body:data.test===true?'Your device notifications are working.':interactionPreview(data)||privateMessagePreview(data)|| (typeof data.kind==='string'&&Object.hasOwn(notificationTypes,data.kind)?notificationTypes[data.kind]+' Open JourStory to catch up.':'You have a new update. Open JourStory to catch up.'),
    icon:'/app-icon-192.png',badge:'/app-icon-192.png',tag:test?'jourstory-device-test':'jourstory-update',data:{route},renotify:test||route==='messages'
   });displayed=true}catch{/* Browser or OS can reject presentation; notify open page for self-test diagnostics. */}
   try{if(badge&&self.navigator.setAppBadge)await self.navigator.setAppBadge(badge);else if(!badge&&self.navigator.clearAppBadge)await self.navigator.clearAppBadge()}catch{}
+  await delivery;
   const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
   for(const client of windows){client.postMessage({type:'jourstory-push-refresh'});if(test)client.postMessage({type:'jourstory-push-test-result',displayed});}
  })());

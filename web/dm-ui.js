@@ -2,8 +2,9 @@
 const dmDrafts=new Map();
 let dmRowsById=new Map(),dmSearchRowsById=new Map(),dmReplyTarget=null,dmPinFingerprint='',dmChatStamp='',dmSearchStamp='';
 let dmPeerId=null,dmRefreshing=false,dmLastPoll=0,dmFingerprint='',dmInboxFingerprint='',dmMutationVersion=0;
+let dmDeliveryBusy=false,dmDeliveryQueued=false,dmDeliveryLast=0,dmDeliveryTimer=null,dmLiveActor=null;
 let dmLiveStop=null,dmLivePending=false,dmLiveReady=false,dmReceivedSignal=false,dmLiveGeneration=0,dmSignalTimer=null,dmTypingTimer=null,dmTypingPeer=null,dmTypingLast=0,dmTypingStopTimer=null,dmFastUntil=0;
-const dmRules='Messages are for known adults who mutually follow each other and have enabled messaging. Text, original JourStory GIF stickers and references to existing posts or Reels; no uploaded files or external GIF links. Shared originals are visible only while both participants can independently view them. Do not send sensitive information, personal contact details, links, sexual or illegal content. Messages are not end-to-end encrypted. Recipients may choose to show your username and a short message preview on their device lock screen. Others near that device may see it. Only the participants can view ordinary messages in JourStory; a reported message is shared with the owner. Message status: Sent means saved by JourStory; Delivered means the recipient’s authenticated browser received this message version; Seen means they opened it in the conversation. These states do not prove someone personally read it. Only the sender sees status on their messages. Messages expire after 30 days. Editing text never extends expiry; your own pins stay private and expire with the messages.';
+const dmRules='Messages are for known adults who mutually follow each other and have enabled messaging. Text, original JourStory GIF stickers and references to existing posts or Reels; no uploaded files or external GIF links. Shared originals are visible only while both participants can independently view them. Do not send sensitive information, personal contact details, links, sexual or illegal content. Messages are not end-to-end encrypted. Recipients may choose to show your username and a short message preview on their device lock screen. Others near that device may see it. Only the participants can view ordinary messages in JourStory; a reported message is shared with the owner. Message status: Sent means saved by JourStory; Delivered means the recipient’s app received this message version or their registered device confirmed receiving its notification; Seen means they opened it in the conversation. When no device can confirm delivery, the status remains Sent. These states do not prove someone personally read it. Only the sender sees status on their messages. Messages expire after 30 days. Editing text never extends expiry; your own pins stay private and expire with the messages.';
 function dmOwnerPanel(d){return state.admin?'<section class="panel dm-owner"><h2>Owner: invitation-only messaging</h2><p>Private messages are off until you review the additional safety and privacy assessment. Keep the 250-person, invitation-only known-adult beta and review reports promptly.</p><p><a class="text-button" href="https://github.com/juliejanssen16/JourStory/blob/main/docs/DM-SAFETY-REVIEW.md" target="_blank" rel="noopener noreferrer">Read the messaging safety review ↗</a></p>'+(d.ownerEnabled?'<button type="button" class="danger-button" data-action="dm-owner-off">Pause private messages for everyone</button>':'<form id="dm-owner-form"><label class="legal-check"><input name="reviewed" type="checkbox" required> I reviewed the messaging assessment and accept the operating responsibilities.</label><label class="legal-check"><input name="monitor" type="checkbox" required> I can check reports and act promptly, including pausing messages if I cannot monitor.</label><label class="legal-check"><input name="knownAdults" type="checkbox" required> Only known, invited adults are allowed. I will not enable this for unrestricted signup.</label><button type="submit" class="primary">Enable private messaging</button><p class="error-text" role="alert"></p></form>')+'</section>':''}
 function dmInboxRows(d){
  return d.peers.length?d.peers.map(p=>'<button class="dm-peer" data-action="dm-open" data-id="'+e(p.id)+'">'+avatar(p)+'<span><strong>'+e(p.display_name)+(typeof verifiedBadge==='function'?verifiedBadge(p):'')+'</strong><small>@'+e(p.handle)+'</small></span>'+(p.unread?'<span class="dm-unread">'+e(p.unread)+' unread</span>':'<span class="fineprint">Open chat</span>')+'</button>').join(''):'<p class="notice-box">No mutual followers have enabled messages yet.</p>';
@@ -241,25 +242,53 @@ async function dmPoll(force=false,signal=false){
   }
  }finally{dmRefreshing=false}
 }
+// Receiving the actual pending records is distinct from reading a conversation.
+// Acknowledge only IDs/revisions just returned by the authenticated endpoint.
+// No message body is cached, rendered or logged by this background delivery step.
+function dmDeliveryActive(actor=state.me?.id){return !!actor&&actor===state.me?.id&&!document.hidden&&!state.protectedEnrollment&&!state.termsRequired&&!state.privacyPaused&&!state.suspension&&!state.communityPaused}
+function dmDeliverySchedule(force=false){
+ if(!dmDeliveryActive())return;
+ if(dmDeliveryBusy){dmDeliveryQueued=true;return;}
+ clearTimeout(dmDeliveryTimer);dmDeliveryTimer=null;
+ const delay=force?0:Math.max(0,4000-(Date.now()-dmDeliveryLast));
+ if(delay)dmDeliveryTimer=setTimeout(()=>{dmDeliveryTimer=null;void dmDeliverySync()},delay);else void dmDeliverySync();
+}
+async function dmDeliverySync(){
+ const actor=state.me?.id;if(!dmDeliveryActive(actor)||dmDeliveryBusy)return;
+ dmDeliveryBusy=true;dmDeliveryLast=Date.now();const generation=dmLiveGeneration;
+ const current=()=>dmDeliveryActive(actor)&&generation===dmLiveGeneration;
+ try{
+  for(let page=0;page<3&&current();page++){
+   const d=await api('/dm/delivery-inbox');if(!current())return;
+   const batches=new Map();for(const m of d.messages||[]){if(!m?.id||!m.author||m.author===actor||!Number.isSafeInteger(m.revision)||m.revision<1)continue;const list=batches.get(m.author)||[];list.push({id:m.id,revision:m.revision});batches.set(m.author,list)}
+   let failed=false;for(const [peer,messages] of batches){if(!current())return;try{await api('/dm/'+peer+'/delivered','POST',{messages})}catch{failed=true}}
+   if(!d.more||failed||!batches.size)break;
+  }
+ }catch{/* No fabricated receipt: retry on the next live signal or badge refresh. */}
+ finally{dmDeliveryBusy=false;if(dmDeliveryQueued){dmDeliveryQueued=false;if(dmDeliveryActive())dmDeliverySchedule()}}
+}
 function dmStopLive(){
- dmLiveGeneration++;dmLiveReady=false;dmReceivedSignal=false;dmLivePending=false;clearTimeout(dmSignalTimer);if(dmLiveStop){dmLiveStop();dmLiveStop=null}
+ dmLiveGeneration++;dmLiveActor=null;dmLiveReady=false;dmReceivedSignal=false;dmLivePending=false;dmDeliveryQueued=false;dmDeliveryLast=0;clearTimeout(dmSignalTimer);clearTimeout(dmDeliveryTimer);dmDeliveryTimer=null;if(dmLiveStop){dmLiveStop();dmLiveStop=null}
 }
 async function dmStartLive(){
- if(dmLiveStop||dmLivePending||document.hidden||state.view!=='messages'||!state.me)return;
- const generation=++dmLiveGeneration;dmLivePending=true;
+ if(!dmDeliveryActive())return;const actor=state.me.id;
+ if(dmLiveActor&&dmLiveActor!==actor)dmStopLive();
+ if(dmLiveStop||dmLivePending)return;
+ const generation=++dmLiveGeneration;dmLiveActor=actor;dmLivePending=true;
  try{
   const stop=await JSAuth.subscribeDmSignal(()=>{
-   if(generation!==dmLiveGeneration||state.view!=='messages'||document.hidden)return;
-   dmReceivedSignal=true;clearTimeout(dmSignalTimer);dmSignalTimer=setTimeout(()=>{if(dmRefreshing){dmLastPoll=0;setTimeout(()=>dmPoll(false,true),450)}else dmPoll(false,true)},120);
+   if(generation!==dmLiveGeneration||!dmDeliveryActive(actor))return;
+   dmReceivedSignal=true;dmDeliverySchedule();
+   if(state.view==='messages'){clearTimeout(dmSignalTimer);dmSignalTimer=setTimeout(()=>{if(dmRefreshing){dmLastPoll=0;setTimeout(()=>dmPoll(false,true),450)}else dmPoll(false,true)},120)}
   },status=>{
-   if(generation!==dmLiveGeneration)return;dmLiveReady=status==='SUBSCRIBED';
+   if(generation!==dmLiveGeneration||!dmDeliveryActive(actor))return;dmLiveReady=status==='SUBSCRIBED';
    const label=main.querySelector('#dm-update-status');if(label)label.textContent=dmLiveReady&&dmReceivedSignal?'Live':'Auto-updating';
-   if(dmLiveReady){dmLastPoll=0;dmPoll(false,true)}else dmReceivedSignal=false
+   if(dmLiveReady){dmDeliverySchedule();if(state.view==='messages'){dmLastPoll=0;dmPoll(false,true)}}else dmReceivedSignal=false
   });
-  if(generation!==dmLiveGeneration||state.view!=='messages'||document.hidden){stop();return}
+  if(generation!==dmLiveGeneration||!dmDeliveryActive(actor)){stop();return}
   dmLiveStop=stop;
  }catch{}finally{if(generation===dmLiveGeneration)dmLivePending=false}
 }
-function dmLeave(){groupReset();dmStopTyping();dmStopLive();clearTimeout(dmTypingTimer);dmResetConversation()}
-setInterval(()=>{if(state.view!=='messages'){if(dmLiveStop||dmLivePending)dmLeave();return}dmPoll();},2500);
-document.addEventListener('visibilitychange',()=>{if(document.hidden){dmStopTyping();dmStopLive();clearTimeout(dmTypingTimer);dmSearchRowsById.clear();dmSearchStamp='';const results=main.querySelector('#dm-search-results');if(results)results.innerHTML=''}else if(state.view==='messages'){dmLastPoll=0;if(main.querySelector('.dm-thread,#dm-inbox-list'))void dmStartLive();dmPoll(false,true)}});
+function dmLeave(){groupReset();dmStopTyping();clearTimeout(dmTypingTimer);dmResetConversation()}
+setInterval(()=>{if(!dmDeliveryActive()){if(dmLiveStop||dmLivePending)dmStopLive();return}if(state.view==='messages')dmPoll();},2500);
+document.addEventListener('visibilitychange',()=>{if(document.hidden){dmStopTyping();dmStopLive();clearTimeout(dmTypingTimer);dmSearchRowsById.clear();dmSearchStamp='';const results=main.querySelector('#dm-search-results');if(results)results.innerHTML=''}else if(dmDeliveryActive()){void dmStartLive();dmDeliverySchedule(true);if(state.view==='messages'){dmLastPoll=0;dmPoll(false,true)}}});
