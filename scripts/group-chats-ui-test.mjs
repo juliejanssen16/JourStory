@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
 const e=v=>String(v??'').replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
-const ctx={document:{addEventListener(){}},e,state:{me:{id:'a'}},gifMarkup:x=>'<span>'+e(x)+'</span>'};vm.createContext(ctx);vm.runInContext(fs.readFileSync('web/group-ui.js','utf8'),ctx);
+const ctx={setInterval(){},document:{addEventListener(){}},e,state:{me:{id:'a'}},gifMarkup:x=>'<span>'+e(x)+'</span>'};vm.createContext(ctx);vm.runInContext(fs.readFileSync('web/group-ui.js','utf8'),ctx);vm.runInContext(fs.readFileSync('web/dm-ui.js','utf8'),ctx);
 let markup=ctx.groupInboxMarkup([{id:'g',name:'<script>',state:'active',icon:'heart',rosterSize:3,unread:2}]);assert.match(markup,/&lt;script&gt;/);assert.match(markup,/2 unread/);
 markup=ctx.groupInboxMarkup([{id:'g',name:'Sensitive group name',state:'closed',icon:'heart',rosterSize:3}]);assert.doesNotMatch(markup,/Sensitive/);assert.match(markup,/history deleted/);
 assert.match(ctx.groupRosterMarkup([{id:'a',display_name:'<script>',handle:'test',accepted_at:1},{id:'b',display_name:'Friend',handle:'friend'}]),/Awaiting consent/);
@@ -12,7 +12,7 @@ let reactions=ctx.groupReactionMarkup('m',[{emoji:'😊',count:2,selected:true},
 assert.match(reactions,/data-action="dm-group-react"/);assert.match(reactions,/data-emoji="😊" aria-label="Smile reaction, 2, selected"/);
 assert.match(reactions,/aria-label="Love reaction, 1" title="Love" aria-pressed="false"/);assert.match(reactions,/aria-label="Choose emoji reaction" hidden/);
 assert.match(markup,/data-action="dm-group-react-toggle" data-id="one"/);assert.match(markup,/data-action="dm-group-react-toggle" data-id="two"/);
-const calls=[],wrap={isConnected:true,outerHTML:''};ctx.main={querySelector(){return null}};ctx.api=async(path,method,data)=>{calls.push({path,method,data});return{reactions:[{emoji:'😊',count:1,selected:true}]}};ctx.state.seq=1;vm.runInContext("dmGroupId='g';let dmLastPoll=0;",ctx);
+const calls=[],wrap={isConnected:true,outerHTML:''};ctx.main={querySelector(){return null}};ctx.api=async(path,method,data)=>{calls.push({path,method,data});return{reactions:[{emoji:'😊',count:1,selected:true}]}};ctx.state.seq=1;vm.runInContext("dmGroupId='g';dmLastPoll=0;",ctx);
 await ctx.groupAction('dm-group-react',{dataset:{id:'m',emoji:'😊'},getAttribute:()=> 'false',closest:()=>wrap});
 assert.equal(calls[0].path,'/groups/g/reaction');assert.equal(calls[0].data.message,'m');assert.equal(calls[0].data.emoji,'😊');assert.match(wrap.outerHTML,/Smile reaction, 1, selected/);
 await ctx.groupAction('dm-group-react',{dataset:{id:'m',emoji:'😊'},getAttribute:()=> 'true',closest:()=>wrap});assert.equal(calls[1].data.emoji,null);

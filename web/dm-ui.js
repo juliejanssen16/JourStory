@@ -54,7 +54,7 @@ function dmReactionButtons(mid,reactions=[],all=false){
  }).join('');
 }
 function dmReactionMarkup(mid,reactions=[]){
- return '<div class="dm-reaction-wrap" data-mid="'+e(mid)+'"><div class="dm-react-counts">'+dmReactionButtons(mid,reactions)+'</div><button type="button" class="text-button dm-react-toggle" data-action="dm-react-toggle" data-id="'+e(mid)+'" aria-expanded="false">☺ React</button><div class="dm-react-picker" role="group" aria-label="Choose emoji reaction" hidden>'+dmReactionButtons(mid,reactions,true)+'</div></div>';
+ return '<div class="dm-reaction-wrap" data-mid="'+e(mid)+'"><div class="dm-react-counts">'+dmReactionButtons(mid,reactions)+'</div><button type="button" class="text-button dm-react-toggle" data-action="dm-react-toggle" data-id="'+e(mid)+'" aria-expanded="false" aria-label="React to message" title="React">☺</button><div class="dm-react-picker" role="group" aria-label="Choose emoji reaction" hidden>'+dmReactionButtons(mid,reactions,true)+'</div></div>';
 }
 function dmDayKey(value){const d=new Date(value);return [d.getFullYear(),d.getMonth(),d.getDate()].join('-')}
 function dmDateLabel(value,today=new Date()){
@@ -98,8 +98,19 @@ function dmStoryReplyMarkup(reply){
 function dmPinButton(m){return '<button class="text-button" type="button" data-action="dm-pin" data-id="'+e(m.id)+'" data-active="'+String(!m.pinned)+'" aria-pressed="'+String(!!m.pinned)+'">'+(m.pinned?'Unpin':'Pin for me')+'</button>'}
 function dmReplyButton(m){return '<button class="text-button" type="button" data-action="dm-reply" data-id="'+e(m.id)+'">Reply</button>'}
 function dmEditButton(m){return m.author===state.me.id?'<button class="text-button" type="button" data-action="dm-edit" data-id="'+e(m.id)+'">Edit</button>':''}
+// All actions remain reachable by touch, mouse and keyboard without reserving
+// a full toolbar for every message.
+function dmMessageMenu(actions){
+ return '<details class="dm-message-menu"><summary aria-label="Message actions" title="Message actions">⋯</summary><div class="dm-msg-actions">'+actions+'</div></details>';
+}
+function dmChatComposer(key,draft,voice=false){
+ return '<div class="dm-compose-row"><label class="dm-compose-input"><span class="dm-sr-only">Your message</span><textarea name="text" rows="1" maxlength="1000" placeholder="Write a message…">'+e(draft||'')+'</textarea></label><button class="primary dm-send-button" type="submit" aria-label="Send message" title="Send message"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 19 9-19 9 4-9zM7 12h15"/></svg><span>Send</span></button></div><details class="dm-compose-media"'+(typeof gifDrafts!=='undefined'&&gifDrafts.has(key)?' open':'')+'><summary>＋ Emoji, GIFs'+(voice&&state.voiceAvailable?' &amp; voice notes':'')+'</summary><div class="compose-assists">'+emojiControl()+gifControl(key)+'</div>'+(voice&&typeof voiceComposer==='function'?voiceComposer():'')+'</details>'+privacySharingCheck()+'<p class="error-text" role="alert"></p>';
+}
+function dmChatBack(action){
+ return '<button class="dm-back-button icon-btn" type="button" data-action="'+action+'" aria-label="All messages" title="All messages"><span aria-hidden="true">‹</span></button>';
+}
 function dmThreadMarkup(items){
- return items.length?dmTimelineMarkup(items,m=>'<article class="dm-message '+(m.author===state.me.id?'mine':'theirs')+'" data-message-id="'+e(m.id)+'" tabindex="-1"><div class="dm-bubble">'+dmReplyQuote(m.reply)+dmStoryReplyMarkup(m.storyReply)+dmSharedPostMarkup(m.sharedPost)+(m.body?'<p>'+e(m.body)+'</p>':'')+(m.gif_id?gifMarkup(m.gif_id):'')+(m.voice&&typeof voicePlayer==='function'?voicePlayer(m.voice):'')+'<small>'+e(dmMessageTime(m.created))+(m.edited_at?' <span class="dm-edited" title="'+e(new Date(m.edited_at).toLocaleString())+'">Edited</span>':'')+(m.author===state.me.id?' <span class="dm-read-label" aria-label="'+(m.seen?'Seen by recipient':m.delivered?'Delivered to recipient’s JourStory client':'Sent; awaiting delivery confirmation')+'">'+(m.seen?'✓✓ Seen':m.delivered?'✓✓ Delivered':'✓ Sent')+'</span>':'')+'</small></div>'+dmReactionMarkup(m.id,m.reactions)+'<div class="dm-msg-actions">'+dmReplyButton(m)+dmPinButton(m)+dmEditButton(m)+(m.author!==state.me.id?'<button class="text-button" type="button" data-action="dm-report" data-id="'+e(m.id)+'">Report</button>':'')+'<button class="text-button" type="button" data-action="dm-delete" data-id="'+e(m.id)+'" aria-label="Delete message for both people">Delete</button></div></article>'):'<div class="dm-empty"><h3>Say hello ♡</h3><p>No messages in this chat yet.</p></div>';
+ return items.length?dmTimelineMarkup(items,m=>'<article class="dm-message '+(m.author===state.me.id?'mine':'theirs')+'" data-message-id="'+e(m.id)+'" tabindex="-1"><div class="dm-bubble">'+dmReplyQuote(m.reply)+dmStoryReplyMarkup(m.storyReply)+dmSharedPostMarkup(m.sharedPost)+(m.body?'<p>'+e(m.body)+'</p>':'')+(m.gif_id?gifMarkup(m.gif_id):'')+(m.voice&&typeof voicePlayer==='function'?voicePlayer(m.voice):'')+'<div class="dm-bubble-footer"><small>'+e(dmMessageTime(m.created))+(m.edited_at?' <span class="dm-edited" title="'+e(new Date(m.edited_at).toLocaleString())+'">Edited</span>':'')+(m.author===state.me.id?' <span class="dm-read-label" aria-label="'+(m.seen?'Seen by recipient':m.delivered?'Delivered to recipient’s JourStory client':'Sent; awaiting delivery confirmation')+'">'+(m.seen?'✓✓ Seen':m.delivered?'✓✓ Delivered':'✓ Sent')+'</span>':'')+'</small><div class="dm-message-controls">'+dmReactionMarkup(m.id,m.reactions)+dmMessageMenu(dmReplyButton(m)+dmPinButton(m)+dmEditButton(m)+(m.author!==state.me.id?'<button class="text-button" type="button" data-action="dm-report" data-id="'+e(m.id)+'">Report</button>':'')+'<button class="text-button" type="button" data-action="dm-delete" data-id="'+e(m.id)+'" aria-label="Delete message for both people">Delete</button>')+'</div></div></div></article>'):'<div class="dm-empty"><h3>Say hello ♡</h3><p>No messages in this chat yet.</p></div>';
 }
 function dmCompactMessage(m){
  const active=main.querySelector('.dm-thread [data-message-id="'+m.id+'"]');
@@ -121,9 +132,8 @@ function dmRenderReplyTarget(){
 function dmResetConversation(){dmRowsById.clear();dmSearchRowsById.clear();dmChatStamp='';dmSearchStamp='';dmPinFingerprint='';dmReplyTarget=null;}
 function dmConversation(chat){
  const p=chat.peer,items=chat.messages,peer=p.id;if(dmReplyTarget?.peer!==peer)dmReplyTarget=null;dmSearchRowsById.clear();dmSearchStamp='';dmRememberChat(chat);
- main.innerHTML=head(p.display_name,'@'+p.handle,'<button class="secondary" data-action="dm-back">All messages</button>')+
- '<section class="panel dm-chat"><div class="dm-chat-head">'+avatar(p)+'<div><strong>'+e(p.display_name)+(typeof verifiedBadge==='function'?verifiedBadge(p):'')+'</strong><small>Text, GIFs, voice &amp; shared posts · 30-day expiry · <span id="dm-update-status" role="status">'+(dmLiveReady&&dmReceivedSignal?'Live':'Auto-updating')+'</span></small></div><div class="dm-tools"><button class="secondary" data-action="dm-refresh">Refresh</button><button class="secondary" data-action="dm-block" data-id="'+e(peer)+'">Block</button><button class="secondary" data-action="dm-erase" data-id="'+e(peer)+'">Delete chat</button></div></div><p class="fineprint">'+e(dmRules)+'</p><div class="dm-upgrade-tools"><details class="dm-pins"><summary>📌 Pinned for you (<span id="dm-pin-count">'+(chat.pins||[]).length+'</span>)</summary><p class="fineprint">Only you see your pins. They disappear when the message expires.</p><div id="dm-pin-list"></div></details><details class="dm-search"><summary>🔎 Search this conversation</summary><form id="dm-search-form"><label class="field">Search messages<input type="search" name="query" minlength="2" maxlength="100" autocomplete="off" required placeholder="Find a word or phrase…"></label><p class="fineprint">Search the last 30 days of message text and captions you typed (not the text of shared originals).</p><p class="error-text" role="alert"></p><button class="secondary" type="submit">Search</button></form><div id="dm-search-results" aria-live="polite"></div></details></div><div class="dm-thread" aria-label="Conversation">'+dmThreadMarkup(items)+'</div><div class="dm-typing" id="dm-typing-bubble" role="status" aria-live="polite" hidden></div><form id="dm-send-form" data-peer="'+e(peer)+'"><div id="dm-reply-target" class="dm-reply-target" hidden></div><label class="comment-compose-label">Your message<textarea name="text" rows="4" maxlength="1000" placeholder="Write a kind message or choose a GIF…">'+e(dmDrafts.get(peer)||'')+'</textarea></label>'+'<div class="compose-assists">'+emojiControl()+gifControl('dm:'+peer)+'</div>'+(typeof voiceComposer==='function'?voiceComposer():'')+privacySharingCheck()+'<p class="error-text" role="alert"></p><button class="primary" type="submit">Send message</button></form></section>';
- main.querySelector('#dm-pin-list').innerHTML=dmPinsMarkup(chat.pins||[]);dmPinFingerprint=dmSignature(chat.pins||[]);dmRenderReplyTarget();dmFingerprint=dmSignature(items);dmLastPoll=Date.now();const thread=main.querySelector('.dm-thread');thread.scrollTop=thread.scrollHeight;dmRenderTyping(chat);
+ main.innerHTML='<section class="panel dm-chat dm-compact-chat"><div class="dm-chat-head">'+dmChatBack('dm-back')+avatar(p)+'<div class="dm-chat-identity"><h1>'+e(p.display_name)+(typeof verifiedBadge==='function'?verifiedBadge(p):'')+'</h1><small>@'+e(p.handle)+' · <span id="dm-update-status" role="status">'+(dmLiveReady&&dmReceivedSignal?'Live':'Auto-updating')+'</span> · 30-day expiry</small></div><details class="dm-chat-options"><summary aria-label="Conversation options" title="Conversation options">⋯</summary><div class="dm-chat-options-body"><div class="dm-tools"><button class="secondary" data-action="dm-refresh">Refresh</button><button class="secondary" data-action="dm-block" data-id="'+e(peer)+'">Block</button><button class="secondary" data-action="dm-erase" data-id="'+e(peer)+'">Delete chat</button></div><details class="dm-chat-rules"><summary>Privacy &amp; message rules · 30-day expiry</summary><p class="fineprint">'+e(dmRules)+'</p></details><div class="dm-upgrade-tools"><details class="dm-pins"><summary>📌 Pinned for you (<span id="dm-pin-count">'+(chat.pins||[]).length+'</span>)</summary><p class="fineprint">Only you see your pins. They disappear when the message expires.</p><div id="dm-pin-list"></div></details><details class="dm-search"><summary>🔎 Search this conversation</summary><form id="dm-search-form"><label class="field">Search messages<input type="search" name="query" minlength="2" maxlength="100" autocomplete="off" required placeholder="Find a word or phrase…"></label><p class="fineprint">Search the last 30 days of message text and captions you typed (not the text of shared originals).</p><p class="error-text" role="alert"></p><button class="secondary" type="submit">Search</button></form><div id="dm-search-results" aria-live="polite"></div></details></div></div></details></div><div class="dm-thread" aria-label="Conversation">'+dmThreadMarkup(items)+'</div><div class="dm-typing" id="dm-typing-bubble" role="status" aria-live="polite" hidden></div><form id="dm-send-form" data-peer="'+e(peer)+'"><div id="dm-reply-target" class="dm-reply-target" hidden></div>'+dmChatComposer('dm:'+peer,dmDrafts.get(peer),true)+'</form></section>';
+ main.querySelector('#dm-pin-list').innerHTML=dmPinsMarkup(chat.pins||[]);dmPinFingerprint=dmSignature(chat.pins||[]);dmRenderReplyTarget();dmFingerprint=dmSignature(items);dmLastPoll=Date.now();const thread=main.querySelector('.dm-thread');thread.scrollTop=thread.scrollHeight;dmRenderTyping(chat);dmResizeInput(main.querySelector('#dm-send-form textarea'));dmKeepLatest(thread);
 }
 function dmRenderTyping(chat){
  const bubble=main.querySelector('#dm-typing-bubble');if(!bubble)return;
@@ -146,6 +156,8 @@ function dmTypingInput(peer,value){
 }
 document.addEventListener('input',ev=>{if(ev.target.matches('#dm-send-form textarea')){const peer=ev.target.closest('form').dataset.peer;dmDrafts.set(peer,ev.target.value);dmTypingInput(peer,ev.target.value)}});
 async function dmAction(a,b){
+ const menu=b.closest?.('.dm-message-menu');if(menu?.matches?.('.dm-message-menu')){menu.open=false;menu.querySelector('summary')?.focus({preventScroll:true})}
+ if(a==='dm-reply'||a==='dm-jump') {const options=b.closest?.('.dm-chat-options');if(options)options.open=false}
  if(a.startsWith('dm-group-'))return groupAction(a,b);
  if(a==='dm-share'){await dmShareDialog(b.dataset.id);return}
  if(a==='dm-open'){groupReset();dmResetConversation();dmPeerId=b.dataset.id;go('messages',dmPeerId);return}
@@ -212,13 +224,13 @@ async function dmPoll(force=false,signal=false){
  if(dmRefreshing||document.hidden||state.view!=='messages'||!state.me||state.termsRequired||state.privacyPaused||state.suspension||state.communityPaused||document.querySelector('#dialog[open],#cookie-dialog[open]'))return;
  const chatThread=main.querySelector('.dm-thread'),inbox=main.querySelector('#dm-inbox-list');
  if(!chatThread&&!inbox){if(force)await loadView({quiet:true});return}
- if(!force&&((!signal&&Date.now()-dmLastPoll<(dmLiveReady&&dmReceivedSignal?(chatThread?15000:30000):chatThread?(Date.now()<dmFastUntil?2500:5000):15000))||main.querySelector('button:disabled')||main.querySelector('.dm-react-picker:not([hidden])')))return;
+ if(!force&&((!signal&&Date.now()-dmLastPoll<(dmLiveReady&&dmReceivedSignal?(chatThread?15000:30000):chatThread?(Date.now()<dmFastUntil?2500:5000):15000))||main.querySelector('button:disabled')||main.querySelector('.dm-react-picker:not([hidden]),.dm-message-menu[open]')))return;
  dmRefreshing=true;dmLastPoll=Date.now();const seq=state.seq,peer=dmPeerId,actor=state.me.id,mutation=dmMutationVersion;
  const current=()=>mutation===dmMutationVersion&&seq===state.seq&&state.view==='messages'&&dmPeerId===peer&&state.me?.id===actor;
  try{
   if(chatThread&&peer){
    const chat=await api('/dm/'+peer);if(!current()||!chatThread.isConnected){await dmRead(chat,actor,false);return;}
-   if(!force&&(chatThread.querySelector('button:disabled')||chatThread.querySelector('.dm-react-picker:not([hidden])'))){await dmRead(chat,actor,false);return;}
+   if(!force&&(chatThread.querySelector('button:disabled')||chatThread.querySelector('.dm-react-picker:not([hidden]),.dm-message-menu[open]'))){await dmRead(chat,actor,false);return;}
    dmRememberChat(chat);const signature=dmSignature(chat.messages);
    if(signature!==dmFingerprint){dmFastUntil=Date.now()+60000;
     const wasBottom=chatThread.scrollHeight-chatThread.scrollTop-chatThread.clientHeight<80,top=chatThread.scrollTop,focused=document.activeElement,focusData=focused&&chatThread.contains(focused)?{action:focused.dataset.action,id:focused.dataset.id,emoji:focused.dataset.emoji}:null;
@@ -289,6 +301,52 @@ async function dmStartLive(){
   dmLiveStop=stop;
  }catch{}finally{if(generation===dmLiveGeneration)dmLivePending=false}
 }
-function dmLeave(){groupReset();dmStopTyping();clearTimeout(dmTypingTimer);dmResetConversation()}
+function dmLeave(){dmChatResizeObserver?.disconnect();dmChatResizeObserver=null;groupReset();dmStopTyping();clearTimeout(dmTypingTimer);dmResetConversation()}
 setInterval(()=>{if(!dmDeliveryActive()){if(dmLiveStop||dmLivePending)dmStopLive();return}if(state.view==='messages')dmPoll();},2500);
 document.addEventListener('visibilitychange',()=>{if(document.hidden){dmStopTyping();dmStopLive();clearTimeout(dmTypingTimer);dmSearchRowsById.clear();dmSearchStamp='';const results=main.querySelector('#dm-search-results');if(results)results.innerHTML=''}else if(dmDeliveryActive()){void dmStartLive();dmDeliverySchedule(true);if(state.view==='messages'){dmLastPoll=0;dmPoll(false,true)}}});
+
+// Expand media tray when its explicit recording review needs attention.
+document.addEventListener('invalid',ev=>{
+ const tray=ev.target.closest?.('.dm-compose-media');if(tray)tray.open=true;
+},true);
+document.addEventListener('toggle',ev=>{
+ const menu=ev.target;if(!menu.matches?.('.dm-message-menu[open]'))return;
+ for(const other of main.querySelectorAll('.dm-message-menu[open]'))if(other!==menu)other.open=false;
+},true);
+document.addEventListener('click',ev=>{
+ const chat=main.querySelector('.dm-compact-chat');if(!chat)return;
+ for(const menu of chat.querySelectorAll('.dm-chat-options[open],.dm-message-menu[open]'))if(!menu.contains(ev.target))menu.open=false;
+ for(const picker of chat.querySelectorAll('.dm-react-picker:not([hidden])'))if(!picker.parentElement.contains(ev.target)){picker.hidden=true;picker.parentElement.querySelector('.dm-react-toggle')?.setAttribute('aria-expanded','false')}
+});
+document.addEventListener('keydown',ev=>{
+ if(ev.key!=='Escape')return;
+ const control=ev.target.closest?.('.dm-chat-options[open],.dm-message-menu[open]');
+ if(control){ev.preventDefault();control.open=false;control.querySelector('summary')?.focus()}
+});
+let dmChatResizeObserver=null;
+function dmKeepLatest(thread){
+ dmChatResizeObserver?.disconnect();dmChatResizeObserver=null;
+ if(typeof ResizeObserver==='undefined'||!thread?.addEventListener)return;
+ let atBottom=true,previousHeight=thread.clientHeight;
+ thread.scrollTop=thread.scrollHeight;
+ thread.addEventListener('scroll',()=>{if(thread.clientHeight===previousHeight)atBottom=thread.scrollHeight-thread.scrollTop-thread.clientHeight<60},{passive:true});
+ const observer=new ResizeObserver(()=>{
+  if(!thread.isConnected){observer.disconnect();return}
+  if(thread.clientHeight!==previousHeight){
+   previousHeight=thread.clientHeight;if(atBottom)thread.scrollTop=thread.scrollHeight;
+  }
+ });dmChatResizeObserver=observer;observer.observe(thread);
+}
+function dmResizeInput(input){
+ if(!input?.matches?.('.dm-compose-input textarea'))return;
+ // Avoid forcing an oversized composer on small or keyboard-reduced screens.
+ input.style.height='auto';input.style.height=Math.min(120,Math.max(44,input.scrollHeight+2))+'px';
+}
+document.addEventListener('input',ev=>dmResizeInput(ev.target));
+if(typeof window!=='undefined'&&window.visualViewport?.addEventListener){
+ const dmViewportSize=()=>{
+  document.documentElement.style.setProperty('--dm-visual-height',Math.round(window.visualViewport.height)+'px');
+  document.documentElement.style.setProperty('--dm-visual-top',Math.round(window.visualViewport.offsetTop||0)+'px');
+ };
+ window.visualViewport.addEventListener('resize',dmViewportSize,{passive:true});window.visualViewport.addEventListener('scroll',dmViewportSize,{passive:true});dmViewportSize();
+}
